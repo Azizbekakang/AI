@@ -1,0 +1,6 @@
+{
+  "name": "EduCore-AI",
+  "description": "AI-powered multilingual education platform with EduCore AI Ustoz, interactive courses, AI quizzes, digital library, video lessons, olympiads, live mentor chat, and full admin analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,129 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-brand-50: #eef2ff;
+  --color-brand-100: #e0e7ff;
+  --color-brand-500: #6366f1;
+  --color-brand-600: #4f46e5;
+  --color-brand-700: #4338ca;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow-x: hidden;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  /* Refined scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(100, 116, 139, 0.55);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth markdown typography inside AI tutor */
+.prose-educore {
+  line-height: 1.65;
+  font-size: 0.9375rem;
+}
+.prose-educore p {
+  margin-bottom: 0.65rem;
+}
+.prose-educore p:last-child {
+  margin-bottom: 0;
+}
+.prose-educore ul,
+.prose-educore ol {
+  margin: 0.5rem 0 0.75rem 1.25rem;
+}
+.prose-educore ul {
+  list-style-type: disc;
+}
+.prose-educore ol {
+  list-style-type: decimal;
+}
+.prose-educore li {
+  margin-bottom: 0.25rem;
+}
+.prose-educore h1,
+.prose-educore h2,
+.prose-educore h3 {
+  font-weight: 700;
+  margin-top: 0.9rem;
+  margin-bottom: 0.4rem;
+}
+.prose-educore code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  background: rgba(99, 102, 241, 0.12);
+}
+.prose-educore pre {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.6rem;
+  overflow-x: auto;
+  margin: 0.65rem 0;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+.prose-educore pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+.prose-educore blockquote {
+  padding: 0.5rem 0.9rem;
+  margin: 0.6rem 0;
+  border-radius: 0.5rem;
+  background: rgba(99, 102, 241, 0.08);
+}
+.prose-educore table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65rem 0;
+  font-size: 0.85rem;
+}
+.prose-educore th,
+.prose-educore td {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  text-align: left;
+}
+.prose-educore th {
+  font-weight: 600;
+  background: rgba(148, 163, 184, 0.1);
+}
