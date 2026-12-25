@@ -1,5 +1,14 @@
 // Access tokens are kept strictly in JavaScript memory (never in localStorage/sessionStorage).
 let memoryAccessToken: string | null = null;
+let refreshPromise: Promise<RefreshResult | null> | null = null;
+let tokenRecoveryHandler: (() => Promise<RefreshResult | null>) | null = null;
+let sessionExpiredHandler: (() => void) | null = null;
+
+export interface RefreshResult {
+  accessToken: string;
+  user: unknown;
+  profile: unknown;
+}
 
 export function setAccessToken(token: string | null): void {
   memoryAccessToken = token;
@@ -7,6 +16,14 @@ export function setAccessToken(token: string | null): void {
 
 export function getAccessToken(): string | null {
   return memoryAccessToken;
+}
+
+export function registerAuthHandlers(handlers: {
+  onRecoverToken?: () => Promise<RefreshResult | null>;
+  onSessionExpired?: () => void;
+}): void {
+  tokenRecoveryHandler = handlers.onRecoverToken || null;
+  sessionExpiredHandler = handlers.onSessionExpired || null;
 }
 
 export class ApiError extends Error {
@@ -36,12 +53,22 @@ export async function apiFetch<T = unknown>(
     credentials: 'include',
   });
 
-  // Automatically attempt one silent refresh if access token expired
-  if (res.status === 401 && path !== '/api/auth/refresh' && path !== '/api/auth/login') {
+  // Automatically attempt one silent refresh if access token expired or missing
+  const isAuthBypass =
+    path === '/api/auth/refresh' ||
+    path === '/api/auth/login' ||
+    path === '/api/auth/register' ||
+    path === '/api/auth/google';
+  const hadToken = Boolean(memoryAccessToken);
+  let retried = false;
+  if (res.status === 401 && !isAuthBypass) {
     const refreshed = await tryRefreshSession();
-    if (refreshed) {
+    if (refreshed?.accessToken) {
+      retried = true;
       headers.set('Authorization', `Bearer ${memoryAccessToken}`);
       res = await fetch(path, { ...options, headers, credentials: 'include' });
+    } else if (hadToken && !memoryAccessToken) {
+      sessionExpiredHandler?.();
     }
   }
 
@@ -50,31 +77,121 @@ export async function apiFetch<T = unknown>(
 
   if (!res.ok) {
     const message = (data && (data.error || data.message)) || `Request failed (${res.status})`;
+    if (res.status === 401 && !isAuthBypass && retried) {
+      memoryAccessToken = null;
+      sessionExpiredHandler?.();
+    }
     throw new ApiError(message, res.status);
   }
   return data as T;
 }
 
-export async function tryRefreshSession(): Promise<{ accessToken: string; user: unknown; profile: unknown } | null> {
-  try {
-    const res = await fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'EduCore' },
-    });
-    if (!res.ok) {
-      memoryAccessToken = null;
+export async function apiFetchBlob(
+  path: string,
+  options: RequestInit = {}
+): Promise<{ blob: Blob; filename: string }> {
+  const doReq = () => {
+    const headers = new Headers(options.headers || {});
+    headers.set('X-Requested-With', 'EduCore');
+    if (memoryAccessToken) {
+      headers.set('Authorization', `Bearer ${memoryAccessToken}`);
+    }
+    return fetch(path, { ...options, headers, credentials: 'include' });
+  };
+
+  const hadToken = Boolean(memoryAccessToken);
+  let retried = false;
+  let res = await doReq();
+  if (res.status === 401) {
+    const refreshed = await tryRefreshSession();
+    if (refreshed?.accessToken) {
+      retried = true;
+      res = await doReq();
+    }
+  }
+
+  if (!res.ok) {
+    let msg = `Faylni yuklashda xatolik (${res.status})`;
+    try {
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const errData = await res.json();
+        if (errData?.error) msg = errData.error;
+      }
+    } catch {
+      // ignore
+    }
+    if (res.status === 401 && (retried || (hadToken && !memoryAccessToken))) {
+      if (retried) memoryAccessToken = null;
+      sessionExpiredHandler?.();
+    }
+    throw new ApiError(msg, res.status);
+  }
+
+  const disp = res.headers.get('content-disposition') || '';
+  let filename = 'educore-document.pdf';
+  const matchUtf = disp.match(/filename\*=UTF-8''([^;]+)/i);
+  const matchPlain = disp.match(/filename="?([^";]+)"?/i);
+  if (matchUtf?.[1]) {
+    try {
+      filename = decodeURIComponent(matchUtf[1]);
+    } catch {
+      filename = matchUtf[1];
+    }
+  } else if (matchPlain?.[1]) {
+    filename = matchPlain[1];
+  }
+
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function tryRefreshSession(): Promise<RefreshResult | null> {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    let authRejected = false;
+    try {
+      const res = await fetch('/api/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'EduCore' },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as RefreshResult;
+        if (data?.accessToken) {
+          memoryAccessToken = data.accessToken;
+          return data;
+        }
+      } else if (res.status === 401 || res.status === 403) {
+        authRejected = true;
+      }
+    } catch {
+      // Transient network error: do NOT wipe access token
       return null;
     }
-    const data = await res.json();
-    if (data?.accessToken) {
-      memoryAccessToken = data.accessToken;
-      return data;
+
+    if (tokenRecoveryHandler) {
+      try {
+        const recovered = await tokenRecoveryHandler();
+        if (recovered?.accessToken) {
+          memoryAccessToken = recovered.accessToken;
+          return recovered;
+        }
+      } catch {
+        // Recovery failed
+      }
+    }
+
+    if (authRejected) {
+      memoryAccessToken = null;
     }
     return null;
-  } catch {
-    return null;
-  }
+  })().finally(() => {
+    refreshPromise = null;
+  });
+
+  return refreshPromise;
 }
 
 export async function streamAIChat(
@@ -102,12 +219,15 @@ export async function streamAIChat(
     });
   };
 
+  const hadToken = Boolean(memoryAccessToken);
+  let retried = false;
   let res: Response;
   try {
     res = await doFetch();
     if (res.status === 401) {
       const refreshed = await tryRefreshSession();
-      if (refreshed) {
+      if (refreshed?.accessToken) {
+        retried = true;
         res = await doFetch();
       }
     }
@@ -124,6 +244,11 @@ export async function streamAIChat(
       if (errData?.error) msg = errData.error;
     } catch {
       // ignore
+    }
+    if (res.status === 401 && (retried || (hadToken && !memoryAccessToken))) {
+      if (retried) memoryAccessToken = null;
+      sessionExpiredHandler?.();
+      msg = 'Sessiya muddati tugadi. Iltimos, qaytadan tizimga kiring.';
     }
     handlers.onError?.(msg);
     return;

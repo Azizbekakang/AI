@@ -29,6 +29,8 @@ export interface User {
   fullName: string;
   passwordHash: string;
   role: UserRole;
+  requestedRole?: 'MENTOR' | 'TEACHER' | 'COURSE_CREATOR' | null;
+  roleApprovalStatus?: 'pending' | 'approved' | 'rejected' | null;
   isSuspended: boolean;
   emailVerified: boolean;
   createdAt: string;
@@ -162,6 +164,9 @@ export interface Certificate {
   title: string;
   kind: 'course' | 'competition';
   refId: string;
+  rankLabel?: string;
+  scoreText?: string;
+  issuerName?: string;
   issuedAt: string;
 }
 
@@ -232,6 +237,7 @@ export interface Book {
   language: Language;
   coverTone: string;
   pdfDataUrl?: string;
+  pdfFilePath?: string;
   sampleContent: string[];
   allowDownload: boolean;
   isPremium: boolean;
@@ -261,6 +267,7 @@ export interface VideoLesson {
   embedUrl: string;
   description: string;
   isPremium: boolean;
+  uploadedBy?: string;
   views: number;
   createdAt: string;
 }
@@ -348,6 +355,19 @@ export interface AIMessage {
   createdAt: string;
 }
 
+export interface CompetitionProblem {
+  id: string;
+  label: string; // 'A', 'B', 'C', 'D', 'E'...
+  title: string;
+  statement: string;
+  inputFormat?: string;
+  outputFormat?: string;
+  examples?: { input: string; output: string }[];
+  points: number;
+  timeLimit?: string;
+  difficulty?: 'easy' | 'medium' | 'hard' | 'olympiad';
+}
+
 export interface Competition {
   id: string;
   titleUz: string;
@@ -363,6 +383,10 @@ export interface Competition {
   maxParticipants: number;
   registeredCount: number;
   status: 'upcoming' | 'live' | 'finished';
+  visibility?: 'public' | 'private';
+  allowedUserIds?: string[];
+  minLeaderboardRank?: number | null;
+  problems?: CompetitionProblem[];
   sampleProblem: string;
   createdAt: string;
 }
@@ -373,8 +397,18 @@ export interface CompetitionRegistration {
   userId: string;
   userName: string;
   submissionText: string;
+  problemSubmissions?: Record<
+    string,
+    {
+      answer: string;
+      submittedAt: string;
+      score?: number | null;
+      feedback?: string;
+    }
+  >;
   score: number | null;
   rank: number | null;
+  certificateId?: string | null;
   submittedAt: string | null;
   registeredAt: string;
 }
@@ -508,6 +542,12 @@ export interface Announcement {
   title: string;
   body: string;
   audience: 'all' | 'students' | 'teachers' | 'mentors';
+  category?: 'announcement' | 'platform' | 'olympiad' | 'tip' | 'release';
+  isPinned?: boolean;
+  ctaLabel?: string;
+  ctaView?: string;
+  likes?: string[];
+  views?: number;
   createdBy: string;
   createdAt: string;
 }
@@ -566,6 +606,19 @@ export interface PlatformSettings {
   updatedAt: string;
 }
 
+export interface CodeAiHistoryItem {
+  id: string;
+  userId: string;
+  language: 'python' | 'javascript' | 'typescript' | 'cpp' | 'sql' | 'sklearn' | 'html_css';
+  mode: 'write' | 'debug' | 'explain' | 'optimize' | 'tests' | 'olympiad';
+  prompt: string;
+  codeInput: string;
+  output: string;
+  model: string;
+  latencyMs: number;
+  createdAt: string;
+}
+
 export interface DatabaseSchema {
   users: User[];
   profiles: UserProfile[];
@@ -603,5 +656,6 @@ export interface DatabaseSchema {
   announcements: Announcement[];
   reportedContent: ReportedContent[];
   dailyStudyPlans: DailyStudyPlan[];
+  codeAiHistory: CodeAiHistoryItem[];
   platformSettings: PlatformSettings;
 }

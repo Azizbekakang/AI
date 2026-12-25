@@ -28,6 +28,8 @@ export interface AuthUser {
   username: string;
   fullName: string;
   role: UserRole;
+  requestedRole?: 'MENTOR' | 'TEACHER' | 'COURSE_CREATOR' | null;
+  roleApprovalStatus?: 'pending' | 'approved' | 'rejected' | null;
   isSuspended: boolean;
   emailVerified: boolean;
   createdAt: string;
@@ -99,6 +101,7 @@ export interface LessonItem {
   durationMinutes: number;
   orderIndex: number;
   isFreePreview: boolean;
+  isLocked?: boolean;
   xpReward: number;
 }
 
@@ -172,3 +175,17 @@ export interface AIMessage {
   model?: string;
   createdAt: string;
 }
+
+export interface CodeAiHistoryItem {
+  id: string;
+  userId: string;
+  language: 'python' | 'javascript' | 'typescript' | 'cpp' | 'sql' | 'sklearn' | 'html_css';
+  mode: 'write' | 'debug' | 'explain' | 'optimize' | 'tests' | 'olympiad';
+  prompt: string;
+  codeInput: string;
+  output: string;
+  latencyMs?: number;
+  model?: string;
+  createdAt: string;
+}
+

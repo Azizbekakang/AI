@@ -22,6 +22,7 @@ import {
   signAccessToken,
   verifyPassword,
 } from '../utils/crypto.ts';
+import { verifyFirebaseIdToken } from '../services/firebaseAuth.ts';
 
 export const authRouter = Router();
 
@@ -38,18 +39,15 @@ const registerSchema = z.object({
   language: z.enum(['uz', 'en', 'ru']).optional(),
 });
 
-const loginSchema = z.object({
-  email: z.string().email().max(120),
-  password: z.string().min(1).max(128),
-});
-
-const bootstrapSchema = z.object({
-  email: z.string().email().max(120),
-  fullName: z.string().min(2).max(80),
-  username: z.string().min(3).max(32).regex(/^[a-zA-Z0-9._-]+$/),
-  password: z.string().min(8).max(128),
-  passcode: z.string().optional(),
-});
+const loginSchema = z
+  .object({
+    email: z.string().min(1).max(120).optional(),
+    login: z.string().min(1).max(120).optional(),
+    password: z.string().min(1).max(128),
+  })
+  .refine((d) => Boolean((d.email || d.login || '').trim()), {
+    message: 'Email yoki login kiriting.',
+  });
 
 const profileUpdateSchema = z.object({
   fullName: z.string().min(2).max(80).optional(),
@@ -81,68 +79,18 @@ function issueSessionTokens(user: User, userAgent?: string) {
 }
 
 authRouter.get('/bootstrap-status', (_req, res) => {
-  const db = getDb();
-  const hasSuperAdmin = db.users.some((u) => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN');
-  const passcodeConfigured = Boolean(process.env.ADMIN_BOOTSTRAP_PASSCODE?.trim());
-  res.json({
-    needsAdminSetup: !hasSuperAdmin,
-    requiresPasscode: passcodeConfigured,
+  res.status(410).json({
+    needsAdminSetup: false,
+    requiresPasscode: false,
+    disabled: true,
+    error: 'Admin setup olib tashlangan. Oddiy login oynasidan kiring.',
   });
 });
 
-authRouter.post('/bootstrap-admin', authLimiter, async (req, res) => {
-  const parsed = bootstrapSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid input fields', details: parsed.error.flatten().fieldErrors });
-    return;
-  }
-  const db = getDb();
-  const hasSuperAdmin = db.users.some((u) => u.role === 'SUPER_ADMIN' || u.role === 'ADMIN');
-  if (hasSuperAdmin) {
-    res.status(409).json({ error: 'Administrator account is already configured.' });
-    return;
-  }
-  const envPasscode = process.env.ADMIN_BOOTSTRAP_PASSCODE?.trim();
-  if (envPasscode && parsed.data.passcode !== envPasscode) {
-    res.status(403).json({ error: 'Invalid administrator setup passcode.' });
-    return;
-  }
-
-  const email = parsed.data.email.toLowerCase().trim();
-  if (db.users.some((u) => u.email === email)) {
-    res.status(409).json({ error: 'Email already registered.' });
-    return;
-  }
-
-  const now = new Date().toISOString();
-  const user: User = {
-    id: createId('usr'),
-    uniqueCode: createUniqueUserCode('ADM'),
-    email,
-    username: parsed.data.username.trim(),
-    fullName: parsed.data.fullName.trim(),
-    passwordHash: hashPassword(parsed.data.password),
-    role: 'SUPER_ADMIN',
-    isSuspended: false,
-    emailVerified: true,
-    createdAt: now,
-    updatedAt: now,
-  };
-  db.users.push(user);
-  const profile = getOrCreateProfile(user.id);
-  profile.isPremium = true;
-  profile.premiumPlanCode = 'pro';
-  profile.premiumUntil = null;
-  profile.premiumDailyAiLimit = 1000;
-  profile.grade = 'Administrator';
-
-  recordAuditLog(user, 'BOOTSTRAP_SUPER_ADMIN', 'user', user.id, 'Initial Super Administrator claimed platform.');
-  pushNotification(user.id, 'EduCore-AI ga xush kelibsiz', 'Super Administrator hisobingiz muvaffaqiyatli faollashtirildi.', 'system', 'admin');
-
-  const { accessToken, rawRefresh } = issueSessionTokens(user, req.headers['user-agent']);
-  await saveDb();
-  setRefreshCookie(res, rawRefresh);
-  res.status(201).json({ accessToken, user: sanitizeUser(user), profile });
+authRouter.post('/bootstrap-admin', authLimiter, (_req, res) => {
+  res.status(410).json({
+    error: 'Admin setup olib tashlangan. Administrator sifatida oddiy login oynasidan email/login va parol bilan kiring.',
+  });
 });
 
 authRouter.post('/register', authLimiter, async (req, res) => {
@@ -164,15 +112,19 @@ authRouter.post('/register', authLimiter, async (req, res) => {
   }
 
   const now = new Date().toISOString();
-  const role: UserRole = parsed.data.role;
+  const desiredRole = parsed.data.role;
+  const needsApproval = desiredRole !== 'STUDENT';
+  const role: UserRole = needsApproval ? 'STUDENT' : 'STUDENT';
   const user: User = {
     id: createId('usr'),
-    uniqueCode: createUniqueUserCode(role === 'MENTOR' ? 'MNT' : role === 'TEACHER' ? 'TCH' : 'EDU'),
+    uniqueCode: createUniqueUserCode('EDU'),
     email,
     username: parsed.data.username.trim(),
     fullName: parsed.data.fullName.trim(),
     passwordHash: hashPassword(parsed.data.password),
     role,
+    requestedRole: needsApproval ? desiredRole : null,
+    roleApprovalStatus: needsApproval ? 'pending' : null,
     isSuspended: false,
     emailVerified: true,
     createdAt: now,
@@ -181,52 +133,64 @@ authRouter.post('/register', authLimiter, async (req, res) => {
   db.users.push(user);
 
   const profile = getOrCreateProfile(user.id);
-  profile.grade = parsed.data.grade || (role === 'STUDENT' ? '9-sinf' : 'Pedagog');
+  profile.grade = parsed.data.grade || (needsApproval ? 'Pedagog (tasdiqlash kutilmoqda)' : '9-sinf');
   profile.school = parsed.data.school || '';
   profile.language = parsed.data.language || 'uz';
 
-  if (role === 'MENTOR') {
-    db.mentorProfiles.push({
-      id: createId('mentor'),
-      userId: user.id,
-      mentorCode: user.uniqueCode,
-      fullName: user.fullName,
-      title: 'EduCore Mentor',
-      subjects: ['Matematika', 'Dasturlash'],
-      bio: 'EduCore-AI platformasidagi yangi mentor.',
-      languages: [profile.language],
-      availability: 'available',
-      experienceYears: 2,
-      rating: 5.0,
-      sessionsCompleted: 0,
-    });
+  if (needsApproval) {
+    pushNotification(
+      user.id,
+      'Rol tasdiqlash kutilmoqda',
+      `Siz ${desiredRole} sifatida so‘rov yubordingiz. Administrator tasdiqlaganidan so‘ng kurs, kitob yoki video joylash huquqi ochiladi. Hozircha talaba sifatida platformadan foydalanishingiz mumkin.`,
+      'system',
+      'profile'
+    );
+    for (const adm of db.users) {
+      if (adm.role === 'ADMIN' || adm.role === 'SUPER_ADMIN') {
+        pushNotification(
+          adm.id,
+          `Yangi ${desiredRole} so‘rovi`,
+          `${user.fullName} (${user.email}) ${desiredRole} rolini so‘ramoqda. Admin panel > Foydalanuvchilar bo‘limidan tasdiqlang.`,
+          'system',
+          'admin'
+        );
+      }
+    }
+  } else {
+    pushNotification(
+      user.id,
+      'EduCore-AI ga xush kelibsiz!',
+      'Birinchi darsingizni boshlang yoki EduCore AI Ustozga savol bering.',
+      'system',
+      'ai-tutor'
+    );
   }
-
-  pushNotification(
-    user.id,
-    'EduCore-AI ga xush kelibsiz!',
-    'Birinchi darsingizni boshlang yoki EduCore AI Ustozga savol bering.',
-    'system',
-    'ai-tutor'
-  );
 
   const { accessToken, rawRefresh } = issueSessionTokens(user, req.headers['user-agent']);
   await saveDb();
-  setRefreshCookie(res, rawRefresh);
+  setRefreshCookie(req, res, rawRefresh);
   res.status(201).json({ accessToken, user: sanitizeUser(user), profile });
 });
 
 authRouter.post('/login', authLimiter, async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Email va parolni kiriting.' });
+    res.status(400).json({ error: 'Email yoki login va parolni kiriting.' });
     return;
   }
   const db = getDb();
-  const email = parsed.data.email.toLowerCase().trim();
-  const user = db.users.find((u) => u.email === email);
+  const identifier = (parsed.data.login || parsed.data.email || '').toLowerCase().trim();
+  if (!identifier) {
+    res.status(400).json({ error: 'Email yoki login va parolni kiriting.' });
+    return;
+  }
+  const user = db.users.find(
+    (u) =>
+      u.email.toLowerCase() === identifier ||
+      u.username.toLowerCase() === identifier
+  );
   if (!user || !verifyPassword(parsed.data.password, user.passwordHash)) {
-    res.status(401).json({ error: 'Email yoki parol noto‘g‘ri.' });
+    res.status(401).json({ error: 'Email/login yoki parol noto‘g‘ri.' });
     return;
   }
   if (user.isSuspended) {
@@ -236,7 +200,82 @@ authRouter.post('/login', authLimiter, async (req, res) => {
   const profile = getOrCreateProfile(user.id);
   const { accessToken, rawRefresh } = issueSessionTokens(user, req.headers['user-agent']);
   await saveDb();
-  setRefreshCookie(res, rawRefresh);
+  setRefreshCookie(req, res, rawRefresh);
+  res.json({ accessToken, user: sanitizeUser(user), profile });
+});
+
+authRouter.post('/google', authLimiter, async (req, res) => {
+  const authHeader = req.headers.authorization;
+  const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const bodyToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+  const idToken = bearerToken || bodyToken;
+  if (!idToken) {
+    res.status(401).json({ error: 'Google ID token talab qilinadi.' });
+    return;
+  }
+
+  let decoded;
+  try {
+    decoded = await verifyFirebaseIdToken(idToken);
+  } catch {
+    res.status(401).json({ error: 'Google sessiyasi tasdiqlanmadi. Qayta urinib ko‘ring.' });
+    return;
+  }
+
+  if (!decoded.email || decoded.email_verified !== true) {
+    res.status(403).json({ error: 'Google email tasdiqlangan bo‘lishi kerak.' });
+    return;
+  }
+
+  const db = getDb();
+  const email = decoded.email.toLowerCase().trim();
+  let user = db.users.find((u) => u.email === email);
+  if (user?.isSuspended) {
+    res.status(403).json({ error: 'Hisobingiz vaqtincha bloklangan.' });
+    return;
+  }
+
+  if (!user) {
+    const now = new Date().toISOString();
+    const baseName = (decoded.name || email.split('@')[0] || 'Foydalanuvchi').slice(0, 80);
+    const cleanUsernameBase = email.split('@')[0].replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 22) || 'user';
+    let username = cleanUsernameBase;
+    let suffix = 1;
+    while (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+      username = `${cleanUsernameBase}${suffix++}`;
+    }
+
+    user = {
+      id: createId('usr'),
+      uniqueCode: createUniqueUserCode('EDU'),
+      email,
+      username,
+      fullName: baseName,
+      passwordHash: hashPassword(generateOpaqueToken()),
+      role: 'STUDENT',
+      requestedRole: null,
+      roleApprovalStatus: null,
+      isSuspended: false,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.users.push(user);
+    const profile = getOrCreateProfile(user.id);
+    if (decoded.picture) profile.avatarUrl = decoded.picture;
+    pushNotification(
+      user.id,
+      'EduCore-AI ga xush kelibsiz!',
+      'Google hisobingiz ulandi va ma’lumotlaringiz bulutli bazaga saqlanadi.',
+      'system',
+      'ai-tutor'
+    );
+  }
+
+  const profile = getOrCreateProfile(user.id);
+  const { accessToken, rawRefresh } = issueSessionTokens(user, req.headers['user-agent']);
+  await saveDb();
+  setRefreshCookie(req, res, rawRefresh);
   res.json({ accessToken, user: sanitizeUser(user), profile });
 });
 
@@ -250,26 +289,48 @@ authRouter.post('/refresh', verifyCsrfForCookie, async (req, res) => {
   const db = getDb();
   const hash = sha256(rawToken);
   const record = db.refreshTokens.find((rt) => rt.tokenHash === hash);
-  if (!record || record.revokedAt || new Date(record.expiresAt).getTime() < Date.now()) {
-    clearRefreshCookie(res);
+  if (!record || new Date(record.expiresAt).getTime() < Date.now()) {
+    clearRefreshCookie(req, res);
     res.status(401).json({ error: 'Refresh token expired or revoked' });
     return;
   }
 
   const user = db.users.find((u) => u.id === record.userId);
   if (!user || user.isSuspended) {
-    clearRefreshCookie(res);
+    clearRefreshCookie(req, res);
     res.status(401).json({ error: 'Account unavailable' });
     return;
   }
 
-  // Rotate refresh token
+  // 2-minute grace period for simultaneous refresh requests with the just-rotated cookie
+  if (record.revokedAt) {
+    const revokedMs = Date.now() - new Date(record.revokedAt).getTime();
+    if (record.replacedByHash && revokedMs >= 0 && revokedMs < 120_000) {
+      const accessToken = signAccessToken(user);
+      const profile = getOrCreateProfile(user.id);
+      res.json({ accessToken, user: sanitizeUser(user), profile });
+      return;
+    }
+    clearRefreshCookie(req, res);
+    res.status(401).json({ error: 'Refresh token expired or revoked' });
+    return;
+  }
+
+  // Rotate refresh token and prune very old records
+  const nowMs = Date.now();
+  db.refreshTokens = db.refreshTokens.filter((rt) => {
+    const exp = new Date(rt.expiresAt).getTime();
+    if (exp < nowMs) return false;
+    if (rt.revokedAt && nowMs - new Date(rt.revokedAt).getTime() > 300_000) return false;
+    return true;
+  });
+
   const { accessToken, rawRefresh } = issueSessionTokens(user, req.headers['user-agent']);
   record.revokedAt = new Date().toISOString();
   record.replacedByHash = sha256(rawRefresh);
   await saveDb();
 
-  setRefreshCookie(res, rawRefresh);
+  setRefreshCookie(req, res, rawRefresh);
   const profile = getOrCreateProfile(user.id);
   res.json({ accessToken, user: sanitizeUser(user), profile });
 });
@@ -283,7 +344,7 @@ authRouter.post('/logout', verifyCsrfForCookie, async (req, res) => {
     if (record) record.revokedAt = new Date().toISOString();
     await saveDb();
   }
-  clearRefreshCookie(res);
+  clearRefreshCookie(req, res);
   res.json({ ok: true });
 });
 

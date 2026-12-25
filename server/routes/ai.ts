@@ -6,6 +6,7 @@ import {
   analyzeDocumentWithGemini,
   buildTutorSystemInstruction,
   checkAndReserveAiQuota,
+  generateCodeAiReply,
   generateDailyStudyPlan,
   generateStructuredQuiz,
   getActiveModel,
@@ -451,3 +452,108 @@ aiRouter.post('/analyze-pdf', requireAuth, aiLimiter, async (req, res) => {
     res.status(502).json({ error: msg });
   }
 });
+
+// --- Dedicated Code AI Studio (maxsus Kod AI) ---
+const codeAiSchema = z.object({
+  language: z.enum(['python', 'javascript', 'typescript', 'cpp', 'sql', 'sklearn', 'html_css']).default('python'),
+  mode: z.enum(['write', 'debug', 'explain', 'optimize', 'tests', 'olympiad']).default('write'),
+  prompt: z.string().min(3).max(4000),
+  codeInput: z.string().max(16000).optional().default(''),
+  uiLanguage: z.enum(['uz', 'en', 'ru']).optional().default('uz'),
+});
+
+aiRouter.get('/code/history', requireAuth, (req, res) => {
+  const db = getDb();
+  const profile = getOrCreateProfile(req.user!.id);
+  const dailyLimit = getEffectiveAiLimit(req.user!.id);
+  const today = todayDateKey();
+  const dailyUsed = profile.aiQuotaDate === today ? profile.aiRequestsToday : 0;
+  const items = (db.codeAiHistory || [])
+    .filter((item) => item.userId === req.user!.id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 50);
+  res.json({
+    items,
+    dailyUsed,
+    dailyLimit,
+    quotaRemaining: Math.max(0, dailyLimit - dailyUsed),
+  });
+});
+
+aiRouter.post('/code', requireAuth, aiLimiter, async (req, res) => {
+  const parsed = codeAiSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Topshiriq matnini (kamida 3 ta belgi) va dasturlash tilini to‘g‘ri kiriting.' });
+    return;
+  }
+  const quota = checkAndReserveAiQuota(req.user!.id);
+  if (!quota.allowed) {
+    res.status(429).json({ error: quota.reason });
+    return;
+  }
+  try {
+    const result = await generateCodeAiReply({
+      userId: req.user!.id,
+      language: parsed.data.language,
+      mode: parsed.data.mode,
+      prompt: parsed.data.prompt,
+      codeInput: parsed.data.codeInput,
+      uiLanguage: parsed.data.uiLanguage,
+    });
+    const db = getDb();
+    if (!Array.isArray(db.codeAiHistory)) db.codeAiHistory = [];
+    const item = {
+      id: createId('codeai'),
+      userId: req.user!.id,
+      language: parsed.data.language,
+      mode: parsed.data.mode,
+      prompt: parsed.data.prompt.slice(0, 4000),
+      codeInput: parsed.data.codeInput.slice(0, 16000),
+      output: result.output,
+      model: result.model,
+      latencyMs: result.latencyMs,
+      createdAt: new Date().toISOString(),
+    };
+    db.codeAiHistory.unshift(item);
+    // Keep at most 50 history items per user
+    const userItems = db.codeAiHistory.filter((h) => h.userId === req.user!.id);
+    if (userItems.length > 50) {
+      const dropIds = new Set(userItems.slice(50).map((h) => h.id));
+      db.codeAiHistory = db.codeAiHistory.filter((h) => !dropIds.has(h.id));
+    }
+    awardXP(req.user!.id, 8, `Kod AI (${parsed.data.language} · ${parsed.data.mode})`, 'code_ai', item.id);
+    const profile = getOrCreateProfile(req.user!.id);
+    const dailyLimit = getEffectiveAiLimit(req.user!.id);
+    const today = todayDateKey();
+    const dailyUsed = profile.aiQuotaDate === today ? profile.aiRequestsToday : 0;
+    await saveDb();
+    res.json({
+      item,
+      dailyUsed,
+      dailyLimit,
+      quotaRemaining: Math.max(0, dailyLimit - dailyUsed),
+    });
+  } catch (err) {
+    refundAiQuota(req.user!.id);
+    await saveDb();
+    const msg = err instanceof Error ? err.message : 'Kod AI javob berishda xatolik yuz berdi.';
+    res.status(502).json({ error: msg });
+  }
+});
+
+aiRouter.delete('/code/history/:id', requireAuth, async (req, res) => {
+  const db = getDb();
+  if (!Array.isArray(db.codeAiHistory)) {
+    res.status(404).json({ error: 'Yozuv topilmadi.' });
+    return;
+  }
+  const idx = db.codeAiHistory.findIndex((h) => h.id === req.params.id && h.userId === req.user!.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Yozuv topilmadi.' });
+    return;
+  }
+  db.codeAiHistory.splice(idx, 1);
+  await saveDb();
+  res.json({ ok: true });
+});
+

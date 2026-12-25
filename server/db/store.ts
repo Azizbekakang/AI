@@ -33,6 +33,7 @@ function createSeedDatabase(): DatabaseSchema {
       { id: 'cat_b_bio', slug: 'biology', nameUz: 'Biologiya', nameEn: 'Biology', nameRu: 'Биология', kind: 'book' },
       { id: 'cat_b_lit', slug: 'literature', nameUz: 'Adabiyot', nameEn: 'Literature', nameRu: 'Литература', kind: 'book' },
       { id: 'cat_b_prog', slug: 'programming', nameUz: 'Dasturlash', nameEn: 'Programming', nameRu: 'Программирование', kind: 'book' },
+      { id: 'cat_b_ai', slug: 'ai', nameUz: "Sun'iy intellekt", nameEn: 'Artificial Intelligence', nameRu: 'Искусственный интеллект', kind: 'book' },
       { id: 'cat_b_en', slug: 'english', nameUz: 'Ingliz tili', nameEn: 'English', nameRu: 'Английский язык', kind: 'book' },
       { id: 'cat_c_math', slug: 'mathematics', nameUz: 'Matematika', nameEn: 'Mathematics', nameRu: 'Математика', kind: 'competition' },
       { id: 'cat_c_prog', slug: 'programming', nameUz: 'Dasturlash', nameEn: 'Programming', nameRu: 'Программирование', kind: 'competition' },
@@ -442,34 +443,66 @@ function createSeedDatabase(): DatabaseSchema {
         titleEn: 'EduCore National Mathematics Olympiad',
         titleRu: 'Республиканская олимпиада по математике',
         categorySlug: 'mathematics',
-        description: "8–11 sinf o'quvchilari uchun algebra, sonlar nazariyasi va geometriya bo'yicha 3 bosqichli ochiq olimpiada.",
-        rules: "Har bir ishtirokchi o'z yechimini asoslangan holda topshiradi. Plagiat aniqlansa, natija bekor qilinadi.",
-        prizeText: '1-o‘rin: EduCore Pro yillik + Sertifikat va 500 XP',
+        description: "8–11 sinf o‘quvchilari uchun algebra, sonlar nazariyasi va geometriya bo‘yicha ochiq respublika olimpiadasi.",
+        rules: "Har bir masala (A, B, C, D, E) alohida baholanadi. Yechimni qadamma-qadam asoslab yozing. Plagiat aniqlansa, natija bekor qilinadi.",
+        prizeText: '1-o‘rin: EduCore Pro yillik + Oltin diplom va 500 XP',
         difficulty: 'national',
         startsAt: plusDays(-1),
         endsAt: plusDays(12),
         maxParticipants: 1000,
         registeredCount: 284,
         status: 'live',
-        sampleProblem: "n musbat butun son. Agar n² + 5n + 13 soni 121 ga qoldiqsiz bo'linsa, n ning barcha mumkin bo'lgan qiymatlarini toping yoki bunday n mavjud emasligini isbotlang.",
-        createdAt: now,
-      },
-      {
-        id: 'comp_ai_hackathon',
-        titleUz: 'Yoshlar AI / ML Chellenji 2026',
-        titleEn: 'Youth AI / ML Challenge 2026',
-        titleRu: 'Молодежный AI / ML Челлендж 2026',
-        categorySlug: 'ai-ml',
-        description: "O'zbek tilida ta'limni yaxshilovchi kichik ML model yoki Gemini prompt arxitekturasi loyihasi musobaqasi.",
-        rules: "G'oya tavsifi, ma'lumotlar oqimi va kutilgan natijani qisqa hujjat ko'rinishida yuboring.",
-        prizeText: '1-o‘rin: Mentorlik granti + Maxsus diplom',
-        difficulty: 'international',
-        startsAt: plusDays(5),
-        endsAt: plusDays(24),
-        maxParticipants: 500,
-        registeredCount: 162,
-        status: 'upcoming',
-        sampleProblem: "Maktab o'quvchilari uchun matematika xatolarini avtomatik tasniflovchi AI tizim arxitekturasini tavsiflang.",
+        visibility: 'public',
+        allowedUserIds: [],
+        minLeaderboardRank: null,
+        problems: [
+          {
+            id: 'prob_ms_a',
+            label: 'A',
+            title: 'Chiziqli va kvadrat bog‘lanish',
+            statement: "Haqiqiy x va y sonlari x + y = 10 va xy = 21 shartlarni qanoatlantiradi.\nx³ + y³ ning aniq qiymatini toping va har bir bosqichni asoslab ko‘rsating.",
+            points: 15,
+            difficulty: 'easy',
+            timeLimit: '15 daqiqa',
+          },
+          {
+            id: 'prob_ms_b',
+            label: 'B',
+            title: 'Bo‘linish qoidasi va qoldiq',
+            statement: "n musbat butun son. Agar n² + 5n + 13 soni 121 ga qoldiqsiz bo‘linsa, n ning barcha mumkin bo‘lgan qiymatlarini toping yoki bunday n mavjud emasligini isbotlang.",
+            points: 20,
+            difficulty: 'medium',
+            timeLimit: '25 daqiqa',
+          },
+          {
+            id: 'prob_ms_c',
+            label: 'C',
+            title: 'Koshi tengsizligi qo‘llanilishi',
+            statement: "a, b, c > 0 haqiqiy sonlar uchun abc = 1 bo‘lsin.\nQuyidagi tengsizlikni isbotlang:\n(a + 1)(b + 1)(c + 1) ≥ 8.",
+            points: 25,
+            difficulty: 'medium',
+            timeLimit: '25 daqiqa',
+          },
+          {
+            id: 'prob_ms_d',
+            label: 'D',
+            title: 'Uchburchak va ichki chizilgan aylana',
+            statement: "ABC uchburchakda AB = 13, BC = 14, AC = 15.\nUchburchakning yuzasini, ichki chizilgan aylana radiusi r ni va tashqi chizilgan aylana radiusi R ni toping.",
+            points: 20,
+            difficulty: 'hard',
+            timeLimit: '25 daqiqa',
+          },
+          {
+            id: 'prob_ms_e',
+            label: 'E',
+            title: 'Funksional tenglama',
+            statement: "Barcha x, y ∈ ℝ uchun f(x + y) = f(x) + f(y) + 2xy shartni qanoatlantiruvchi va f(1) = 3 bo‘lgan barcha uzluksiz f: ℝ → ℝ funksiyalarni toping.",
+            points: 20,
+            difficulty: 'olympiad',
+            timeLimit: '30 daqiqa',
+          },
+        ],
+        sampleProblem: "n musbat butun son. Agar n² + 5n + 13 soni 121 ga qoldiqsiz bo‘linsa, n ning barcha mumkin bo‘lgan qiymatlarini toping yoki bunday n mavjud emasligini isbotlang.",
         createdAt: now,
       },
       {
@@ -478,16 +511,156 @@ function createSeedDatabase(): DatabaseSchema {
         titleEn: 'Algorithm Cup: Competitive Programming',
         titleRu: 'Algorithm Cup: Спортивное программирование',
         categorySlug: 'programming',
-        description: "Python, C++ yoki JavaScript tillarida 5 ta klassik algoritmik masala yechish.",
-        rules: "Vaqt chegarasi 120 daqiqa. Har bir yechimning vaqt murakkabligini izohlang.",
-        prizeText: 'Top 10: Sertifikat va +350 XP',
+        description: "Python, C++ yoki JavaScript tillarida A–D bo‘limlaridan iborat algoritmik musobaqa.",
+        rules: "Har bir masala uchun kod hamda vaqt/xotira murakkabligini (Big-O) qisqa izohlab yuboring.",
+        prizeText: 'Top 10: Rasmiy diplom + 350 XP',
         difficulty: 'regional',
-        startsAt: plusDays(3),
+        startsAt: plusDays(-0.1),
         endsAt: plusDays(18),
         maxParticipants: 750,
         registeredCount: 209,
+        status: 'live',
+        visibility: 'public',
+        allowedUserIds: [],
+        minLeaderboardRank: null,
+        problems: [
+          {
+            id: 'prob_ac_a',
+            label: 'A',
+            title: 'Eng uzun qism-massiv',
+            statement: "Uzunligi N bo‘lgan musbat sonlar massivida yig‘indisi K ga teng eng uzun uzluksiz qism-massiv uzunligini O(N) vaqtda topadigan algoritm yozing.",
+            inputFormat: 'Birinchi qatorda N va K, ikkinchi qatorda N ta son.',
+            outputFormat: 'Eng uzun qism-massiv uzunligi (yo‘q bo‘lsa 0).',
+            examples: [{ input: '6 9\n1 2 3 4 2 1', output: '3' }],
+            points: 20,
+            difficulty: 'easy',
+            timeLimit: '1 soniya',
+          },
+          {
+            id: 'prob_ac_b',
+            label: 'B',
+            title: 'Qavslar muvozanati',
+            statement: "Faqat (), [], {} belgilaridan iborat satr beriladi. Qavslar to‘g‘ri va ketma-ket yopilganini tekshiruvchi funksiyani yozing.",
+            examples: [{ input: '{[()]}', output: 'YES' }, { input: '{[(])}', output: 'NO' }],
+            points: 25,
+            difficulty: 'medium',
+            timeLimit: '1 soniya',
+          },
+          {
+            id: 'prob_ac_c',
+            label: 'C',
+            title: 'Dinamik dasturlash: Tangalar',
+            statement: "S summani berilgan tanga nominallari [c₁, c₂, ..., cₘ] yordamida eng kam miqdordagi tangalar bilan yig‘ish usulini toping.",
+            examples: [{ input: 'S=11, coins=[1, 5, 6]', output: '2 (5+6)' }],
+            points: 30,
+            difficulty: 'hard',
+            timeLimit: '2 soniya',
+          },
+          {
+            id: 'prob_ac_d',
+            label: 'D',
+            title: 'Grafda eng qisqa yo‘l',
+            statement: "Vaznli yo‘naltirilmagan grafda 1-tugundan N-tugungacha eng qisqa yo‘lni Dijkstra algoritmi yordamida toping va kodini keltiring.",
+            points: 25,
+            difficulty: 'olympiad',
+            timeLimit: '2 soniya',
+          },
+        ],
+        sampleProblem: "Uzunligi N bo‘lgan massivda yig‘indisi K ga teng eng uzun uzluksiz qism-massiv uzunligini O(N) da toping.",
+        createdAt: now,
+      },
+      {
+        id: 'comp_ai_hackathon',
+        titleUz: 'Yoshlar AI / ML Chellenji 2026',
+        titleEn: 'Youth AI / ML Challenge 2026',
+        titleRu: 'Молодежный AI / ML Челлендж 2026',
+        categorySlug: 'ai-ml',
+        description: "O‘zbek tilida ta’limni yaxshilovchi AI yechim, ML model yoki prompt arxitekturasi bo‘yicha ochiq chellenj.",
+        rules: "Boshlanish vaqti kelishi bilan A–C topshiriqlar avtomatik ochiladi.",
+        prizeText: '1-o‘rin: Mentorlik granti + Maxsus diplom',
+        difficulty: 'international',
+        startsAt: plusDays(5),
+        endsAt: plusDays(24),
+        maxParticipants: 500,
+        registeredCount: 162,
         status: 'upcoming',
-        sampleProblem: "Uzunligi N bo'lgan massivda yig'indisi K ga teng eng uzun uzluksiz qism-massiv uzunligini O(N) da toping.",
+        visibility: 'public',
+        allowedUserIds: [],
+        minLeaderboardRank: null,
+        problems: [
+          {
+            id: 'prob_ai_a',
+            label: 'A',
+            title: 'Xatoni tasniflovchi AI sxemasi',
+            statement: "Maktab o‘quvchilari uchun matematika yechimlaridagi xatolarni avtomatik tasniflovchi AI tizim arxitekturasini chizib tushuntiring.",
+            points: 30,
+            difficulty: 'medium',
+          },
+          {
+            id: 'prob_ai_b',
+            label: 'B',
+            title: 'Ma’lumotlar to‘plamini tozalash',
+            statement: "O‘zbek tilidagi test savollari datasetida dublikat va shovqinli yozuvlarni filtrlash algoritmi va metrikalarini yozing.",
+            points: 35,
+            difficulty: 'hard',
+          },
+          {
+            id: 'prob_ai_c',
+            label: 'C',
+            title: 'Sokratik Prompt Injiniringi',
+            statement: "O‘quvchiga tayyor javob bermasdan, 3 qadamli savollar orqali to‘g‘ri yechimga olib boruvchi tizim promptini yarating.",
+            points: 35,
+            difficulty: 'olympiad',
+          },
+        ],
+        sampleProblem: "Maktab o‘quvchilari uchun matematika xatolarini avtomatik tasniflovchi AI tizim arxitekturasini tavsiflang.",
+        createdAt: now,
+      },
+      {
+        id: 'comp_elite_secret',
+        titleUz: 'Yopiq Elita Olimpiadasi (Top 10)',
+        titleEn: 'Closed Elite Olympiad (Top 10)',
+        titleRu: 'Закрытая Элитная Олимпиада (Топ-10)',
+        categorySlug: 'mathematics',
+        description: "Faqat global reytingda Top 10 ga kirgan yoki Administrator tomonidan maxsus taklif etilgan o‘quvchilar uchun maxfiy final bosqichi.",
+        rules: "Maxfiy olimpiada masalalarini tarqatish taqiqlanadi. Har bir yechim shaxsiy tarzda baholanadi.",
+        prizeText: '1-o‘rin: Rasmiy Oltin Diplom + EduCore Pro + 1000 XP',
+        difficulty: 'international',
+        startsAt: plusDays(-1),
+        endsAt: plusDays(30),
+        maxParticipants: 50,
+        registeredCount: 6,
+        status: 'live',
+        visibility: 'private',
+        allowedUserIds: [],
+        minLeaderboardRank: 10,
+        problems: [
+          {
+            id: 'prob_el_a',
+            label: 'A',
+            title: 'Modulli arifmetika va tub sonlar',
+            statement: "p > 3 tub son bo‘lsin. p² - 1 soni har doim 24 ga qoldiqsiz bo‘linishini to‘liq isbotlang.",
+            points: 25,
+            difficulty: 'medium',
+          },
+          {
+            id: 'prob_el_b',
+            label: 'B',
+            title: 'Kombinatorika: Dirixle prinsipi',
+            statement: "1 dan 2n gacha bo‘lgan sonlardan istalgan (n + 1) tasi tanlab olinganda, ularning orasida biri ikkinchisiga bo‘linadigan juftlik albatta topilishini isbotlang.",
+            points: 35,
+            difficulty: 'hard',
+          },
+          {
+            id: 'prob_el_c',
+            label: 'C',
+            title: 'Olimpiada invariantlari',
+            statement: "Doskada 1, 2, ..., 2026 sonlari yozilgan. Har qadamda istalgan ikki a, b soni o‘chirilib, o‘rniga a + b + ab yoziladi. Oxirida qoladigan yagona sonni toping.",
+            points: 40,
+            difficulty: 'olympiad',
+          },
+        ],
+        sampleProblem: "Maxfiy olimpiada: kirish faqat taklif etilganlar yoki Top 10 reyting a’zolari uchun.",
         createdAt: now,
       },
     ],
@@ -600,16 +773,149 @@ function createSeedDatabase(): DatabaseSchema {
     auditLogs: [],
     announcements: [
       {
+        id: 'news_pdf_launch',
+        title: "Haqiqiy PDF darsliklar, elektron kitoblar va rasmiy sertifikatlar ishga tushdi",
+        body: "Endi EduCore-AI dagi har bir kurs darsi, raqamli kutubxona kitobi va qo‘lga kiritilgan sertifikatni brauzer ichida haqiqiy A4 PDF ko‘rinishida ochish hamda qurilmangizga yuklab olish mumkin. O‘zbek lotin va kirill alifbolari to‘liq qo‘llab-quvvatlanadi, o‘qituvchilar esa kutubxonaga to‘g‘ridan-to‘g‘ri .pdf fayllarni yuklashlari mumkin.",
+        audience: 'all',
+        category: 'release',
+        isPinned: true,
+        ctaLabel: 'Kutubxonaga o‘tish',
+        ctaView: 'library',
+        likes: [],
+        views: 128,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_ai_analytics',
+        title: "Admin panelda to‘liq AI tahlil va yangilangan tezkor sessiya himoyasi",
+        body: "AI Ustoz va Admin AI Tahlil moduli endi barqaror sessiya boshqaruvi bilan ishlaydi — qayta ishga tushishlarda ham foydalanuvchi sessiyasi uzilmaydi. Administratorlar bir tugma bilan platforma faolligi, o‘sish ko‘rsatkichlari, daromad va kontent sifati bo‘yicha batafsil AI hisobot olishlari mumkin.",
+        audience: 'all',
+        category: 'platform',
+        isPinned: false,
+        ctaLabel: 'AI Ustozni sinash',
+        ctaView: 'ai-tutor',
+        likes: [],
+        views: 94,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
         id: 'ann_welcome',
         title: "EduCore-AI 2026 Bahorgi Olimpiadalariga ro'yxatdan o'tish ochildi",
-        body: "Matematika, Dasturlash va AI/ML yo'nalishlarida qatnashing va rasmiy elektron sertifikatga ega bo'ling.",
+        body: "Matematika, Dasturlash va AI/ML yo'nalishlarida qatnashing, yechimlaringizni topshiring va reytingda yuqori o‘rin egallab rasmiy PDF sertifikatga ega bo‘ling.",
         audience: 'all',
-        createdBy: 'platform',
+        category: 'olympiad',
+        isPinned: false,
+        ctaLabel: 'Olimpiadalarga o‘tish',
+        ctaView: 'competitions',
+        likes: [],
+        views: 215,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_study_tips',
+        title: "DTM va IELTS ga tayyorlanishda AI Ustozdan samarali foydalanish bo‘yicha 5 maslahat",
+        body: "1. Tayyor javob so‘rash o‘rniga Sokratik rejimni tanlang.\n2. Har kuni AI kunlik o‘quv reja tuzdirib, vazifalarni belgilang.\n3. Kutubxonadagi boblar bo‘yicha AI konspekt va nazorat savollarini so‘rang.\n4. Haftasiga kamida 2 ta mavzulashtirilgan test ishlab, zaif fanlarni aniqlang.\n5. Qiyin masalalarni rasm yoki PDF shaklida yuborib bosqichma-bosqich tahlil qiling.",
+        audience: 'students',
+        category: 'tip',
+        isPinned: false,
+        ctaLabel: 'Testlarni boshlash',
+        ctaView: 'quizzes',
+        likes: [],
+        views: 162,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_sklearn_ai_books',
+        title: "Sun’iy intellekt bo‘yicha 2 ta yangi Scikit-Learn 40-darslik kitobi qo‘shildi",
+        body: "Raqamli kutubxonaga muallif Azizbek Abduraimovning Scikit-Learn bo‘yicha 40 darsdan iborat to‘liq amaliy qo‘llanmasi (340 bet) va ixcham darslik kitobi (42 bet) joylandi. Bepul tarifda dastlabki 10 betini o‘qish mumkin, Plus / Pro obunachilari esa to‘liq kitobni o‘qib, yuklab olishlari mumkin.",
+        audience: 'all',
+        category: 'release',
+        isPinned: true,
+        ctaLabel: 'Kitoblarni ochish',
+        ctaView: 'library',
+        likes: [],
+        views: 214,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_code_ai_studio',
+        title: "Yangi maxsus Kod AI studiyasi ishga tushdi",
+        body: "Python, JavaScript, TypeScript, C++, SQL, Scikit-Learn va HTML/CSS uchun alohida Kod AI yordamchisi endi tayyor! Kod yozish, xatolarni tuzatish, qadam-baqadam tushuntirish, optimallashtirish, unit-testlar yaratish va olimpiada yechimlarini bir joyda oling.",
+        audience: 'all',
+        category: 'platform',
+        isPinned: true,
+        ctaLabel: 'Kod AI ni ochish',
+        ctaView: 'code-ai',
+        likes: [],
+        views: 187,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_role_panels',
+        title: "O‘qituvchi, Mentor va Moderator uchun alohida boshqaruv panellari",
+        body: "Endi har bir foydalanuvchi roli o‘zining qulay ish maydoniga ega: O‘qituvchi paneli (kurs, dars, test va kitoblar statistikasi), Mentor paneli (so‘rovlar va talabalar bilan ishlash), Moderator paneli (shikoyatlar va e’lonlarni boshqarish) hamda Talaba kabineti.",
+        audience: 'all',
+        category: 'platform',
+        isPinned: false,
+        ctaLabel: 'Rol paneliga o‘tish',
+        ctaView: 'teacher-panel',
+        likes: [],
+        views: 146,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_olympiad_ae',
+        title: "Yangilangan Olimpiada A–E tizimi: maxfiy va ochiq musobaqalar",
+        body: "Ro‘yxatdan o‘tilgach, belgilangan vaqtda boshlanuvchi taymerli olimpiadalar endi A, B, D, E ko‘rinishidagi alohida masala bloklari bilan ishlaydi. Admin maxfiy (tanlanganlar yoki Top reyting uchun) hamda ochiq olimpiadalarni boshqaradi, g‘oliblarga esa rasmiy PDF diplom beriladi.",
+        audience: 'students',
+        category: 'olympiad',
+        isPinned: false,
+        ctaLabel: 'Olimpiadalarni ko‘rish',
+        ctaView: 'competitions',
+        likes: [],
+        views: 173,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_pdf_preview_10',
+        title: "Bepul 10 betlik PDF o‘qish va Premium to‘liq kutubxona imkoniyati",
+        body: "Kutubxonadagi barcha kitoblarning dastlabki 10 betini ro‘yxatdan o‘tmasdan ham qorong‘u interfeysda qulay o‘qish mumkin. To‘liq hajmdagi kitoblar, yuklab olish va kengaytirilgan AI tahlil funksiyalari EduCore Plus / Pro obunalarida ochiladi.",
+        audience: 'all',
+        category: 'announcement',
+        isPinned: false,
+        ctaLabel: 'Tariflarni ko‘rish',
+        ctaView: 'marketplace',
+        likes: [],
+        views: 159,
+        createdBy: 'EduCore-AI',
+        createdAt: now,
+      },
+      {
+        id: 'news_daily_ai_10',
+        title: "Kunlik 10 ta bepul AI so‘rovi va shaxsiy o‘quv intizomi",
+        body: "Bepul tarifda AI Ustoz va Kod AI bo‘yicha kuniga 10 ta so‘rov limiti joriy qilindi — qolgan kunlik limitni dashboard, AI Ustoz va Kod AI sahifalarida real vaqtda kuzatishingiz mumkin. Plus va Pro tariflarda kunlik limit sezilarli oshiriladi.",
+        audience: 'students',
+        category: 'tip',
+        isPinned: false,
+        ctaLabel: 'AI Ustozga o‘tish',
+        ctaView: 'ai-tutor',
+        likes: [],
+        views: 132,
+        createdBy: 'EduCore-AI',
         createdAt: now,
       },
     ],
     reportedContent: [],
     dailyStudyPlans: [],
+    codeAiHistory: [],
     platformSettings: {
       id: 'default',
       platformName: 'EduCore-AI',
@@ -617,7 +923,7 @@ function createSeedDatabase(): DatabaseSchema {
       allowedAiModels: ['gemini-3.5-flash-lite', 'gemini-helium'],
       aiEnabled: true,
       aiSystemPromptOverride: '',
-      freeDailyAiLimit: 30,
+      freeDailyAiLimit: 10,
       premiumDailyAiLimit: 300,
       maxRequestSizeKb: 4096,
       marketplaceCommissionPercent: 15,
@@ -640,27 +946,27 @@ function createSeedDatabase(): DatabaseSchema {
           nameEn: 'Starter (Free)',
           nameRu: 'Базовый (Бесплатно)',
           priceMonthlyUzs: 0,
-          dailyAiLimit: 30,
+          dailyAiLimit: 10,
           allowPdfAnalysis: false,
           allowExamPrep: true,
           allowPremiumCourses: false,
           featuresUz: [
-            "Kuniga 30 ta AI Ustoz so'rovi",
-            'Barcha bepul kurslar va kutubxona',
+            "Kuniga 10 ta AI Ustoz va Kod AI so'rovi",
+            'Kitoblardan dastlabki 10 betni bepul PDF o‘qish',
             'Asosiy testlar va reytinglar',
-            'Olimpiadalarda ishtirok etish',
+            'Ochiq olimpiadalarda ishtirok etish',
           ],
           featuresEn: [
-            '30 daily AI Tutor prompts',
-            'All free courses & library books',
+            '10 daily AI Tutor & Code AI prompts',
+            'Free 10-page PDF preview for library books',
             'Core quizzes & leaderboards',
-            'Olympiad participation',
+            'Public olympiad participation',
           ],
           featuresRu: [
-            '30 запросов к AI-учителю в день',
-            'Все бесплатные курсы и книги',
+            '10 запросов в день к AI-учителю и Код AI',
+            'Бесплатный просмотр первых 10 страниц PDF-книг',
             'Базовые тесты и рейтинги',
-            'Участие в олимпиадах',
+            'Участие в открытых олимпиадах',
           ],
         },
         {
@@ -799,6 +1105,49 @@ export function getDb(): DatabaseSchema {
           parsed.books = [...seedBooks, ...customBooks];
           dirty = true;
         }
+        // Ensure 'ai' book category exists, sync bundled AI PDF metadata, and set all authors to Azizbek Abduraimov
+        if (!Array.isArray(parsed.categories)) {
+          parsed.categories = [];
+          dirty = true;
+        }
+        if (!parsed.categories.some((c) => c.kind === 'book' && c.slug === 'ai')) {
+          parsed.categories.push({
+            id: 'cat_b_ai',
+            slug: 'ai',
+            nameUz: "Sun'iy intellekt",
+            nameEn: 'Artificial Intelligence',
+            nameRu: 'Искусственный интеллект',
+            kind: 'book',
+          });
+          dirty = true;
+        }
+        for (const sb of seedBooks) {
+          const match = (parsed.books || []).find((pb) => pb.id === sb.id);
+          if (match) {
+            if (sb.pdfFilePath && match.pdfFilePath !== sb.pdfFilePath) {
+              match.pdfFilePath = sb.pdfFilePath;
+              dirty = true;
+            }
+            if (match.pages !== sb.pages) {
+              match.pages = sb.pages;
+              dirty = true;
+            }
+            if (sb.categorySlug === 'ai' && match.categorySlug !== 'ai') {
+              match.categorySlug = 'ai';
+              dirty = true;
+            }
+            if (sb.sampleContent.length > 0 && match.sampleContent.length === 0) {
+              match.sampleContent = sb.sampleContent;
+              dirty = true;
+            }
+          }
+        }
+        for (const b of parsed.books || []) {
+          if (b.author !== 'Azizbek Abduraimov') {
+            b.author = 'Azizbek Abduraimov';
+            dirty = true;
+          }
+        }
         const seedVideos = buildSeedVideos(seedBookNow);
         const seedVideoIds = new Set(seedVideos.map((v) => v.id));
         const hasAllSeedVideos = seedVideos.every((sv) => (parsed.videos || []).some((pv) => pv.id === sv.id));
@@ -809,6 +1158,205 @@ export function getDb(): DatabaseSchema {
           const customVideos = (parsed.videos || []).filter((v) => !seedVideoIds.has(v.id));
           parsed.videos = [...seedVideos, ...customVideos];
           dirty = true;
+        }
+        // Backfill rich News hub items without deleting admin/custom announcements
+        const seedNewsItems: DatabaseSchema['announcements'] = [
+          {
+            id: 'news_pdf_launch',
+            title: "Haqiqiy PDF darsliklar, elektron kitoblar va rasmiy sertifikatlar ishga tushdi",
+            body: "Endi EduCore-AI dagi har bir kurs darsi, raqamli kutubxona kitobi va qo‘lga kiritilgan sertifikatni brauzer ichida haqiqiy A4 PDF ko‘rinishida ochish hamda qurilmangizga yuklab olish mumkin. O‘zbek lotin va kirill alifbolari to‘liq qo‘llab-quvvatlanadi, o‘qituvchilar esa kutubxonaga to‘g‘ridan-to‘g‘ri .pdf fayllarni yuklashlari mumkin.",
+            audience: 'all',
+            category: 'release',
+            isPinned: true,
+            ctaLabel: 'Kutubxonaga o‘tish',
+            ctaView: 'library',
+            likes: [],
+            views: 128,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_ai_analytics',
+            title: "Admin panelda to‘liq AI tahlil va yangilangan tezkor sessiya himoyasi",
+            body: "AI Ustoz va Admin AI Tahlil moduli endi barqaror sessiya boshqaruvi bilan ishlaydi — qayta ishga tushishlarda ham foydalanuvchi sessiyasi uzilmaydi. Administratorlar bir tugma bilan platforma faolligi, o‘sish ko‘rsatkichlari, daromad va kontent sifati bo‘yicha batafsil AI hisobot olishlari mumkin.",
+            audience: 'all',
+            category: 'platform',
+            isPinned: false,
+            ctaLabel: 'AI Ustozni sinash',
+            ctaView: 'ai-tutor',
+            likes: [],
+            views: 94,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_study_tips',
+            title: "DTM va IELTS ga tayyorlanishda AI Ustozdan samarali foydalanish bo‘yicha 5 maslahat",
+            body: "1. Tayyor javob so‘rash o‘rniga Sokratik rejimni tanlang.\n2. Har kuni AI kunlik o‘quv reja tuzdirib, vazifalarni belgilang.\n3. Kutubxonadagi boblar bo‘yicha AI konspekt va nazorat savollarini so‘rang.\n4. Haftasiga kamida 2 ta mavzulashtirilgan test ishlab, zaif fanlarni aniqlang.\n5. Qiyin masalalarni rasm yoki PDF shaklida yuborib bosqichma-bosqich tahlil qiling.",
+            audience: 'students',
+            category: 'tip',
+            isPinned: false,
+            ctaLabel: 'Testlarni boshlash',
+            ctaView: 'quizzes',
+            likes: [],
+            views: 162,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_sklearn_ai_books',
+            title: "Sun’iy intellekt bo‘yicha 2 ta yangi Scikit-Learn 40-darslik kitobi qo‘shildi",
+            body: "Raqamli kutubxonaga muallif Azizbek Abduraimovning Scikit-Learn bo‘yicha 40 darsdan iborat to‘liq amaliy qo‘llanmasi (340 bet) va ixcham darslik kitobi (42 bet) joylandi. Bepul tarifda dastlabki 10 betini o‘qish mumkin, Plus / Pro obunachilari esa to‘liq kitobni o‘qib, yuklab olishlari mumkin.",
+            audience: 'all',
+            category: 'release',
+            isPinned: true,
+            ctaLabel: 'Kitoblarni ochish',
+            ctaView: 'library',
+            likes: [],
+            views: 214,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_code_ai_studio',
+            title: "Yangi maxsus Kod AI studiyasi ishga tushdi",
+            body: "Python, JavaScript, TypeScript, C++, SQL, Scikit-Learn va HTML/CSS uchun alohida Kod AI yordamchisi endi tayyor! Kod yozish, xatolarni tuzatish, qadam-baqadam tushuntirish, optimallashtirish, unit-testlar yaratish va olimpiada yechimlarini bir joyda oling.",
+            audience: 'all',
+            category: 'platform',
+            isPinned: true,
+            ctaLabel: 'Kod AI ni ochish',
+            ctaView: 'code-ai',
+            likes: [],
+            views: 187,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_role_panels',
+            title: "O‘qituvchi, Mentor va Moderator uchun alohida boshqaruv panellari",
+            body: "Endi har bir foydalanuvchi roli o‘zining qulay ish maydoniga ega: O‘qituvchi paneli (kurs, dars, test va kitoblar statistikasi), Mentor paneli (so‘rovlar va talabalar bilan ishlash), Moderator paneli (shikoyatlar va e’lonlarni boshqarish) hamda Talaba kabineti.",
+            audience: 'all',
+            category: 'platform',
+            isPinned: false,
+            ctaLabel: 'Rol paneliga o‘tish',
+            ctaView: 'teacher-panel',
+            likes: [],
+            views: 146,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_olympiad_ae',
+            title: "Yangilangan Olimpiada A–E tizimi: maxfiy va ochiq musobaqalar",
+            body: "Ro‘yxatdan o‘tilgach, belgilangan vaqtda boshlanuvchi taymerli olimpiadalar endi A, B, D, E ko‘rinishidagi alohida masala bloklari bilan ishlaydi. Admin maxfiy (tanlanganlar yoki Top reyting uchun) hamda ochiq olimpiadalarni boshqaradi, g‘oliblarga esa rasmiy PDF diplom beriladi.",
+            audience: 'students',
+            category: 'olympiad',
+            isPinned: false,
+            ctaLabel: 'Olimpiadalarni ko‘rish',
+            ctaView: 'competitions',
+            likes: [],
+            views: 173,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_pdf_preview_10',
+            title: "Bepul 10 betlik PDF o‘qish va Premium to‘liq kutubxona imkoniyati",
+            body: "Kutubxonadagi barcha kitoblarning dastlabki 10 betini ro‘yxatdan o‘tmasdan ham qorong‘u interfeysda qulay o‘qish mumkin. To‘liq hajmdagi kitoblar, yuklab olish va kengaytirilgan AI tahlil funksiyalari EduCore Plus / Pro obunalarida ochiladi.",
+            audience: 'all',
+            category: 'announcement',
+            isPinned: false,
+            ctaLabel: 'Tariflarni ko‘rish',
+            ctaView: 'marketplace',
+            likes: [],
+            views: 159,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+          {
+            id: 'news_daily_ai_10',
+            title: "Kunlik 10 ta bepul AI so‘rovi va shaxsiy o‘quv intizomi",
+            body: "Bepul tarifda AI Ustoz va Kod AI bo‘yicha kuniga 10 ta so‘rov limiti joriy qilindi — qolgan kunlik limitni dashboard, AI Ustoz va Kod AI sahifalarida real vaqtda kuzatishingiz mumkin. Plus va Pro tariflarda kunlik limit sezilarli oshiriladi.",
+            audience: 'students',
+            category: 'tip',
+            isPinned: false,
+            ctaLabel: 'AI Ustozga o‘tish',
+            ctaView: 'ai-tutor',
+            likes: [],
+            views: 132,
+            createdBy: 'EduCore-AI',
+            createdAt: seedBookNow,
+          },
+        ];
+        if (!Array.isArray(parsed.announcements)) {
+          parsed.announcements = [];
+          dirty = true;
+        }
+        for (const item of [...seedNewsItems].reverse()) {
+          if (!parsed.announcements.some((a) => a.id === item.id)) {
+            parsed.announcements.unshift(item);
+            dirty = true;
+          }
+        }
+        // Backfill A-E olympiad problems & private Top-10 olympiad while preserving admin changes
+        const seedTemplate = createSeedDatabase();
+        if (!Array.isArray(parsed.competitions)) {
+          parsed.competitions = [];
+          dirty = true;
+        }
+        for (const sc of seedTemplate.competitions) {
+          const existing = parsed.competitions.find((c) => c.id === sc.id);
+          if (!existing) {
+            parsed.competitions.push(sc);
+            dirty = true;
+          } else {
+            if (!existing.visibility) {
+              existing.visibility = sc.visibility || 'public';
+              dirty = true;
+            }
+            if (!Array.isArray(existing.problems) || existing.problems.length === 0) {
+              existing.problems = sc.problems || [];
+              dirty = true;
+            }
+            if (!Array.isArray(existing.allowedUserIds)) {
+              existing.allowedUserIds = [];
+              dirty = true;
+            }
+          }
+        }
+        // Idempotent migration: codeAiHistory + free daily AI limit 30 -> 10
+        if (!Array.isArray(parsed.codeAiHistory)) {
+          parsed.codeAiHistory = [];
+          dirty = true;
+        }
+        if (parsed.platformSettings && parsed.platformSettings.freeDailyAiLimit === 30) {
+          parsed.platformSettings.freeDailyAiLimit = 10;
+          dirty = true;
+        }
+        if (Array.isArray(parsed.platformSettings?.subscriptionPlans)) {
+          const freePlan = parsed.platformSettings.subscriptionPlans.find((p) => p.id === 'plan_free' || p.code === 'free');
+          if (freePlan && freePlan.dailyAiLimit === 30) {
+            freePlan.dailyAiLimit = 10;
+            freePlan.featuresUz = [
+              "Kuniga 10 ta AI Ustoz va Kod AI so'rovi",
+              'Kitoblardan dastlabki 10 betni bepul PDF o‘qish',
+              'Asosiy testlar va reytinglar',
+              'Ochiq olimpiadalarda ishtirok etish',
+            ];
+            freePlan.featuresEn = [
+              '10 daily AI Tutor & Code AI prompts',
+              'Free 10-page PDF preview for library books',
+              'Core quizzes & leaderboards',
+              'Public olympiad participation',
+            ];
+            freePlan.featuresRu = [
+              '10 запросов в день к AI-учителю и Код AI',
+              'Бесплатный просмотр первых 10 страниц PDF-книг',
+              'Базовые тесты и рейтинги',
+              'Участие в открытых олимпиадах',
+            ];
+            dirty = true;
+          }
         }
         if (dirty) {
           persistSync(parsed);

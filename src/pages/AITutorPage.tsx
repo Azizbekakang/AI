@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  Code2,
   FileText,
   History,
   Mic,
@@ -65,12 +66,14 @@ export function AITutorPage({
   initialPrompt,
   initialSubject,
   onConsumeInitialPrompt,
+  onOpenCodeAi,
   onToast,
 }: {
   lang: Language;
   initialPrompt?: string | null;
   initialSubject?: string | null;
   onConsumeInitialPrompt?: () => void;
+  onOpenCodeAi?: () => void;
   onToast: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
   const t = getT(lang);
@@ -464,6 +467,12 @@ export function AITutorPage({
           <span className="hidden sm:inline tabular-nums">
             {friendlyModelLabel(activeModel)} · {remaining !== null && limit !== null ? `${t.ai.remaining}: ${remaining}/${limit}` : '...'}
           </span>
+          {onOpenCodeAi && (
+            <Button size="sm" variant="outline" onClick={onOpenCodeAi}>
+              <Code2 className="h-3.5 w-3.5" />
+              Kod AI
+            </Button>
+          )}
           {tab === 'chat' && (
             <>
               <Button

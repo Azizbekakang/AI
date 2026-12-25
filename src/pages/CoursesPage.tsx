@@ -7,6 +7,7 @@ import {
   Bookmark,
   Bot,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileText,
   Lock,
@@ -16,6 +17,7 @@ import {
   Star,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { saveEnrollmentSnapshot } from '../lib/firestoreSync';
 import { getT } from '../lib/i18n';
 import { formatUzs, pickLocalized, safeEmbedUrl, youtubeWatchUrl } from '../lib/utils';
 import type { AuthUser, CourseItem, CourseModuleItem, Language, LessonItem } from '../types';
@@ -30,6 +32,7 @@ import {
   SmartImage,
   Textarea,
 } from '../components/ui/Primitives';
+import { downloadPdfFromApi, PdfViewerModal } from '../components/ui/PdfViewerModal';
 
 interface CategoryItem {
   id: string;
@@ -71,6 +74,7 @@ export function CoursesPage({
     lessons: LessonItem[];
     reviews: Array<{ id: string; userName: string; rating: number; comment: string; createdAt: string }>;
     enrollment: { progressPercent: number; completedLessonIds: string[]; bookmarked: boolean } | null;
+    hasAccess?: boolean;
   } | null>(null);
   const [activeLesson, setActiveLesson] = useState<LessonItem | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
@@ -97,6 +101,9 @@ export function CoursesPage({
   // Add Module modal
   const [showAddModule, setShowAddModule] = useState(false);
   const [modTitle, setModTitle] = useState('');
+
+  // PDF viewer modal
+  const [pdfPreview, setPdfPreview] = useState<{ title: string; path: string } | null>(null);
 
   const canCreate =
     user && ['TEACHER', 'COURSE_CREATOR', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
@@ -152,6 +159,7 @@ export function CoursesPage({
         { method: 'POST' }
       );
       setDetail({ ...detail, enrollment: res.enrollment });
+      if (res.enrollment) void saveEnrollmentSnapshot(detail.course.id, res.enrollment).catch(() => {});
       onToast('Kursga muvaffaqiyatli yozildingiz!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Yozilishda xatolik', 'error');
@@ -170,6 +178,7 @@ export function CoursesPage({
         { method: 'POST' }
       );
       setDetail({ ...detail, enrollment: res.enrollment });
+      if (res.enrollment) void saveEnrollmentSnapshot(detail.course.id, res.enrollment).catch(() => {});
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Xatolik', 'error');
     }
@@ -187,6 +196,7 @@ export function CoursesPage({
         { method: 'POST' }
       );
       setDetail({ ...detail, enrollment: res.enrollment });
+      if (res.enrollment) void saveEnrollmentSnapshot(detail.course.id, res.enrollment).catch(() => {});
       onToast('Dars tugatildi · XP qo‘shildi!', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Xatolik', 'error');
@@ -328,13 +338,12 @@ export function CoursesPage({
           user.role === 'SUPER_ADMIN' ||
           detail.course.instructorId === user.id)
     );
+    const hasCourseAccess = Boolean(
+      detail.hasAccess ??
+        (isAdminOrOwner || (!detail.course.isPremium && detail.course.priceUzs === 0))
+    );
     const canReadLesson = Boolean(
-      !activeLesson ||
-        activeLesson.isFreePreview ||
-        !detail.course.isPremium ||
-        detail.course.priceUzs === 0 ||
-        detail.enrollment ||
-        isAdminOrOwner
+      !activeLesson || (!activeLesson.isLocked && (activeLesson.isFreePreview || hasCourseAccess))
     );
     const groupedModules =
       detail.modules && detail.modules.length > 0
@@ -449,6 +458,38 @@ export function CoursesPage({
                             YouTube’da ochish
                           </a>
                         )}
+                        {canReadLesson && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                setPdfPreview({
+                                  title: pickLocalized(lang, activeLesson, 'title'),
+                                  path: `/api/courses/${detail.course.id}/lessons/${activeLesson.id}/pdf`,
+                                })
+                              }
+                            >
+                              <FileText className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400" />
+                              PDF ko‘rish
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={async () => {
+                                const ok = await downloadPdfFromApi(
+                                  `/api/courses/${detail.course.id}/lessons/${activeLesson.id}/pdf`,
+                                  `${activeLesson.titleUz.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`,
+                                  (msg) => onToast(msg, 'error')
+                                );
+                                if (ok) onToast('Dars PDF fayli yuklab olindi', 'success');
+                              }}
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              PDF yuklash
+                            </Button>
+                          </>
+                        )}
                         {onAskAi && canReadLesson && (
                           <Button
                             size="sm"
@@ -558,7 +599,7 @@ export function CoursesPage({
                 </div>
               )}
               <div className="mt-4 flex gap-2">
-                {!detail.enrollment ? (
+                {!detail.enrollment || !hasCourseAccess ? (
                   <Button className="flex-1" onClick={handleEnroll}>{t.common.enroll}</Button>
                 ) : (
                   <Button className="flex-1" variant="outline" disabled>
@@ -621,12 +662,9 @@ export function CoursesPage({
                           modLessons.map((les) => {
                             const isDone = doneIds.has(les.id);
                             const isActive = activeLesson?.id === les.id;
-                            const locked =
-                              !les.isFreePreview &&
-                              detail.course.isPremium &&
-                              detail.course.priceUzs > 0 &&
-                              !detail.enrollment &&
-                              !isAdminOrOwner;
+                            const locked = Boolean(
+                              les.isLocked ?? (!les.isFreePreview && !hasCourseAccess)
+                            );
                             return (
                               <button
                                 key={les.id}
@@ -743,6 +781,14 @@ export function CoursesPage({
             </Button>
           </form>
         </Modal>
+
+        <PdfViewerModal
+          open={Boolean(pdfPreview)}
+          title={pdfPreview?.title || ''}
+          pdfPath={pdfPreview?.path || null}
+          onClose={() => setPdfPreview(null)}
+          onToast={onToast}
+        />
       </div>
     );
   }

@@ -1,27 +1,32 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
+  BookMarked,
   BookOpen,
   Bot,
+  Code2,
   GraduationCap,
   LayoutDashboard,
   Library,
   LogOut,
   Menu,
   MessageSquare,
-  Moon,
+  Newspaper,
   Search,
   Shield,
+  ShieldCheck,
   ShoppingBag,
-  Sun,
   Trophy,
   User,
+  UserCheck,
   Video,
   X,
   ClipboardCheck,
   BarChart3,
 } from 'lucide-react';
-import { apiFetch, setAccessToken, tryRefreshSession } from './api/client';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { apiFetch, registerAuthHandlers, setAccessToken, tryRefreshSession } from './api/client';
+import { auth } from './lib/firebase';
 import { getT, type NavKey } from './lib/i18n';
 import type { AuthUser, Language, UserProfile } from './types';
 import { AuthModal } from './components/AuthModal';
@@ -35,16 +40,12 @@ import { LibraryPage, VideosPage } from './pages/LibraryVideosPage';
 import { CompetitionsPage, LeaderboardPage, MentorsPage } from './pages/CommunityPages';
 import { MarketplacePage, ProfilePage } from './pages/MarketplaceProfilePage';
 import { AdminPanelPage } from './pages/AdminPanelPage';
+import { NewsPage } from './pages/NewsPage';
+import { CodeAIPage } from './pages/CodeAIPage';
+import { TeacherPanel, MentorPanel, ModeratorPanel } from './pages/RolePanelsPage';
 
 export default function App() {
   const [lang, setLang] = useState<Language>('uz');
-  const [dark, setDark] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('educore_theme') === 'dark';
-    } catch {
-      return false;
-    }
-  });
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [booting, setBooting] = useState(true);
@@ -86,17 +87,80 @@ export default function App() {
   }
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
+    document.documentElement.classList.add('dark');
+    document.body.classList.add('dark');
+    document.documentElement.style.colorScheme = 'dark';
     try {
-      window.localStorage.setItem('educore_theme', dark ? 'dark' : 'light');
+      window.localStorage.setItem('educore_theme', 'dark');
     } catch {
       // ignore
     }
-  }, [dark]);
+  }, []);
+
+  async function exchangeFirebaseSession() {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return null;
+    try {
+      const idToken = await fbUser.getIdToken();
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'EduCore',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ idToken }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.accessToken && data?.user) {
+        setAccessToken(data.accessToken);
+        setUser(data.user as AuthUser);
+        const p = data.profile as UserProfile;
+        setProfile(p);
+        if (p?.language) setLang(p.language);
+        return data;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
 
   useEffect(() => {
+    registerAuthHandlers({
+      onRecoverToken: async () => exchangeFirebaseSession(),
+      onSessionExpired: () => {
+        setUser((prev) => {
+          if (prev) {
+            setProfile(null);
+            setAuthMode('login');
+            setAuthModalOpen(true);
+            addToast('Sessiya muddati tugadi. Iltimos, qaytadan tizimga kiring.', 'error');
+          }
+          return null;
+        });
+      },
+    });
+    return () => registerAuthHandlers({});
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let bootSettled = false;
+
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      if (!active || !bootSettled || !fbUser) return;
+      const res = await exchangeFirebaseSession();
+      if (res?.user && active) {
+        setBooting(false);
+      }
+    });
+
     tryRefreshSession()
       .then((res) => {
+        if (!active) return;
         if (res?.user) {
           setUser(res.user as AuthUser);
           const p = res.profile as UserProfile;
@@ -104,8 +168,40 @@ export default function App() {
           if (p?.language) setLang(p.language);
         }
       })
-      .finally(() => setBooting(false));
+      .finally(() => {
+        bootSettled = true;
+        if (active) setBooting(false);
+      });
+
+    return () => {
+      active = false;
+      unsub();
+    };
   }, []);
+
+  // Silent session keep-alive so accounts stay signed in across long study sessions
+  useEffect(() => {
+    if (!user?.id) return;
+    const silentRefresh = () => {
+      tryRefreshSession()
+        .then((res) => {
+          if (res?.user) {
+            setUser(res.user as AuthUser);
+            if (res.profile) setProfile(res.profile as UserProfile);
+          }
+        })
+        .catch(() => {});
+    };
+    const interval = window.setInterval(silentRefresh, 15 * 60 * 1000);
+    const onVis = () => {
+      if (!document.hidden) silentRefresh();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -120,6 +216,11 @@ export default function App() {
   async function handleLogout() {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    try {
+      await signOut(auth);
     } catch {
       // ignore
     }
@@ -145,16 +246,27 @@ export default function App() {
     }
   }
 
+  function defaultViewForRole(role: AuthUser['role']): NavKey {
+    if (role === 'ADMIN' || role === 'SUPER_ADMIN') return 'admin';
+    if (role === 'MODERATOR') return 'moderator-panel';
+    if (role === 'MENTOR') return 'mentor-panel';
+    if (role === 'TEACHER' || role === 'COURSE_CREATOR') return 'teacher-panel';
+    return 'dashboard';
+  }
+
   function navigate(view: NavKey, courseId?: string) {
     setActiveView(view);
     setSelectedCourseId(courseId || null);
     setSidebarOpen(false);
-    if (!user && ['dashboard', 'ai-tutor', 'profile', 'admin'].includes(view)) {
+    if (!user && ['dashboard', 'ai-tutor', 'code-ai', 'profile', 'admin', 'teacher-panel', 'mentor-panel', 'moderator-panel'].includes(view)) {
       setAuthMode('login');
       setAuthModalOpen(true);
     }
   }
 
+  const isTeacher = user && ['TEACHER', 'COURSE_CREATOR', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
+  const isMentor = user && ['MENTOR', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
+  const isModerator = user && ['MODERATOR', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
   const isAdmin = user && ['MODERATOR', 'ADMIN', 'SUPER_ADMIN'].includes(user.role);
 
   const navGroups: Array<{ label: string; items: Array<{ key: NavKey; icon: React.ComponentType<{ className?: string }> }> }> = [
@@ -163,6 +275,7 @@ export default function App() {
       items: [
         ...(user ? [{ key: 'dashboard' as NavKey, icon: LayoutDashboard }] : []),
         { key: 'ai-tutor', icon: Bot },
+        { key: 'code-ai', icon: Code2 },
         { key: 'courses', icon: BookOpen },
         { key: 'quizzes', icon: ClipboardCheck },
         { key: 'library', icon: Library },
@@ -172,6 +285,7 @@ export default function App() {
     {
       label: t.groups.community,
       items: [
+        { key: 'news', icon: Newspaper },
         { key: 'mentors', icon: MessageSquare },
         { key: 'competitions', icon: Trophy },
         { key: 'leaderboard', icon: BarChart3 },
@@ -182,6 +296,9 @@ export default function App() {
       items: [
         { key: 'marketplace', icon: ShoppingBag },
         ...(user ? [{ key: 'profile' as NavKey, icon: User }] : []),
+        ...(isTeacher ? [{ key: 'teacher-panel' as NavKey, icon: BookMarked }] : []),
+        ...(isMentor ? [{ key: 'mentor-panel' as NavKey, icon: UserCheck }] : []),
+        ...(isModerator ? [{ key: 'moderator-panel' as NavKey, icon: ShieldCheck }] : []),
         ...(isAdmin ? [{ key: 'admin' as NavKey, icon: Shield }] : []),
       ],
     },
@@ -189,7 +306,7 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-500 text-sm">
+      <div className="min-h-screen flex items-center justify-center bg-slate-950 text-slate-400 text-sm">
         EduCore-AI...
       </div>
     );
@@ -201,8 +318,6 @@ export default function App() {
       <>
         <LandingPage
           lang={lang}
-          dark={dark}
-          onToggleDark={() => setDark((d) => !d)}
           onChangeLang={setLang}
           onOpenAuth={(mode) => {
             setAuthMode(mode);
@@ -222,8 +337,12 @@ export default function App() {
             setUser(u);
             setProfile(p);
             setLang(p.language || lang);
-            setActiveView('dashboard');
-            addToast(`Xush kelibsiz, ${u.fullName}!`, 'success');
+            setActiveView(defaultViewForRole(u.role));
+            if (u.roleApprovalStatus === 'pending' && u.requestedRole) {
+              addToast(`${u.requestedRole} so‘rovingiz yuborildi. Admin tasdiqlaganidan so‘ng ochiladi.`, 'info');
+            } else {
+              addToast(`Xush kelibsiz, ${u.fullName}!`, 'success');
+            }
           }}
         />
         <ToastStack toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />
@@ -232,7 +351,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex">
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex">
       {/* Mobile overlay */}
       {sidebarOpen && (
         <div
@@ -360,15 +479,6 @@ export default function App() {
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setDark((d) => !d)}
-              className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-              aria-label="Toggle theme"
-            >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
             {user && (
               <div className="relative">
                 <button
@@ -430,6 +540,16 @@ export default function App() {
                 setAiSeedPrompt(null);
                 setAiSeedSubject(null);
               }}
+              onOpenCodeAi={() => navigate('code-ai')}
+              onToast={addToast}
+            />
+          )}
+          {activeView === 'code-ai' && user && (
+            <CodeAIPage
+              user={user}
+              profile={profile}
+              lang={lang}
+              onOpenMarketplace={() => navigate('marketplace')}
               onToast={addToast}
             />
           )}
@@ -505,6 +625,15 @@ export default function App() {
           {activeView === 'leaderboard' && (
             <LeaderboardPage user={user} lang={lang} onToast={addToast} />
           )}
+          {activeView === 'news' && (
+            <NewsPage
+              user={user}
+              lang={lang}
+              onNavigate={navigate}
+              onRequireAuth={() => { setAuthMode('login'); setAuthModalOpen(true); }}
+              onToast={addToast}
+            />
+          )}
           {activeView === 'marketplace' && (
             <MarketplacePage
               user={user}
@@ -526,7 +655,16 @@ export default function App() {
           {activeView === 'admin' && isAdmin && (
             <AdminPanelPage user={user} onToast={addToast} />
           )}
-          {!user && ['dashboard', 'ai-tutor', 'profile', 'admin'].includes(activeView) && (
+          {activeView === 'teacher-panel' && isTeacher && user && (
+            <TeacherPanel user={user} lang={lang} onNavigate={navigate} onToast={addToast} />
+          )}
+          {activeView === 'mentor-panel' && isMentor && user && (
+            <MentorPanel user={user} lang={lang} onNavigate={navigate} onToast={addToast} />
+          )}
+          {activeView === 'moderator-panel' && isModerator && user && (
+            <ModeratorPanel user={user} lang={lang} onNavigate={navigate} onToast={addToast} />
+          )}
+          {!user && ['dashboard', 'ai-tutor', 'code-ai', 'profile', 'admin', 'teacher-panel', 'mentor-panel', 'moderator-panel'].includes(activeView) && (
             <div className="max-w-md mx-auto py-16 text-center space-y-4">
               <h2 className="text-xl font-bold">{t.landing.signIn}</h2>
               <p className="text-sm text-slate-500">
@@ -611,8 +749,12 @@ export default function App() {
           setUser(u);
           setProfile(p);
           setLang(p.language || lang);
-          setActiveView('dashboard');
-          addToast(`Xush kelibsiz, ${u.fullName}!`, 'success');
+          setActiveView(defaultViewForRole(u.role));
+          if (u.roleApprovalStatus === 'pending' && u.requestedRole) {
+            addToast(`${u.requestedRole} so‘rovingiz yuborildi. Admin tasdiqlaganidan so‘ng ochiladi.`, 'info');
+          } else {
+            addToast(`Xush kelibsiz, ${u.fullName}!`, 'success');
+          }
         }}
       />
       <ToastStack toasts={toasts} onDismiss={(id) => setToasts((p) => p.filter((x) => x.id !== id))} />

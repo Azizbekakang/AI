@@ -6,8 +6,10 @@ import {
   BookOpen,
   Bot,
   CheckCircle2,
+  Crown,
   Download,
   ExternalLink,
+  FileText,
   Lock,
   Play,
   Plus,
@@ -15,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { saveBookProgressSnapshot, saveVideoProgressSnapshot } from '../lib/firestoreSync';
 import { getT } from '../lib/i18n';
 import { pickLocalized, safeEmbedUrl, youtubeWatchUrl } from '../lib/utils';
 import type { AuthUser, Language, UserProfile } from '../types';
@@ -29,6 +32,7 @@ import {
   SmartImage,
   Textarea,
 } from '../components/ui/Primitives';
+import { downloadPdfFromApi, PdfViewerModal } from '../components/ui/PdfViewerModal';
 
 interface BookItem {
   id: string;
@@ -42,8 +46,13 @@ interface BookItem {
   grade: string;
   coverTone: string;
   sampleContent: string[];
+  chapterCount?: number;
+  hasUploadedPdf?: boolean;
   allowDownload: boolean;
   isPremium: boolean;
+  isLocked?: boolean;
+  previewPages?: number;
+  isPreviewLocked?: boolean;
   uploadedBy?: string;
   progress: { currentPage: number; bookmarked: boolean } | null;
 }
@@ -82,7 +91,17 @@ export function LibraryPage({
   const [bookPages, setBookPages] = useState(120);
   const [bookDesc, setBookDesc] = useState('');
   const [sampleText, setSampleText] = useState('');
+  const [pdfDataUrl, setPdfDataUrl] = useState<string>('');
+  const [pdfFileName, setPdfFileName] = useState<string>('');
   const [isPremiumBook, setIsPremiumBook] = useState(false);
+  const [pdfPreview, setPdfPreview] = useState<{
+    title: string;
+    path: string;
+    allowDownload: boolean;
+    isPreviewLocked?: boolean;
+    previewPages?: number;
+    totalPages?: number;
+  } | null>(null);
 
   const isAdmin = Boolean(user && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN'));
   const canUpload = Boolean(
@@ -125,34 +144,54 @@ export function LibraryPage({
       if (activeBook?.id === book.id) {
         setActiveBook({ ...activeBook, progress: res.progress });
       }
+      void saveBookProgressSnapshot(book.id, res.progress).catch(() => {});
     } catch {
       // ignore silent sync error
     }
   }
 
-  function handleDownloadBook(book: BookItem) {
-    const content = [
-      pickLocalized(lang, book, 'title'),
-      `Muallif: ${book.author} | Sinf: ${book.grade}`,
-      '',
-      book.description,
-      '',
-      ...book.sampleContent,
-    ].join('\n\n---\n\n');
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${book.titleUz.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    onToast('Kitob matni yuklab olindi', 'success');
+  async function handleDownloadBook(book: BookItem) {
+    const ok = await downloadPdfFromApi(
+      `/api/books/${book.id}/pdf`,
+      `${book.titleUz.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.pdf`,
+      (msg) => onToast(msg, 'error')
+    );
+    if (ok) onToast('Haqiqiy PDF kitob yuklab olindi', 'success');
+  }
+
+  function handlePdfFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) {
+      setPdfDataUrl('');
+      setPdfFileName('');
+      return;
+    }
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      onToast('Faqat .pdf formatidagi fayl tanlang', 'error');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      onToast('PDF fayl hajmi 5 MB dan oshmasligi kerak', 'error');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPdfDataUrl(reader.result);
+        setPdfFileName(file.name);
+      }
+    };
+    reader.readAsDataURL(file);
   }
 
   async function handleUploadBook(e: React.FormEvent) {
     e.preventDefault();
+    if (!sampleText.trim() && !pdfDataUrl) {
+      onToast('Kitob matnini yozing yoki haqiqiy .pdf fayl yuklang', 'error');
+      return;
+    }
     try {
       await apiFetch('/api/books', {
         method: 'POST',
@@ -164,6 +203,7 @@ export function LibraryPage({
           pages: Number(bookPages) || 120,
           description: bookDesc.trim(),
           sampleContent: sampleText.trim(),
+          ...(pdfDataUrl ? { pdfDataUrl } : {}),
           isPremium: isPremiumBook,
           allowDownload: true,
         }),
@@ -173,6 +213,8 @@ export function LibraryPage({
       setAuthor('');
       setBookDesc('');
       setSampleText('');
+      setPdfDataUrl('');
+      setPdfFileName('');
       setIsPremiumBook(false);
       onToast('Yangi kitob kutubxonaga qo‘shildi', 'success');
       loadBooks();
@@ -194,6 +236,7 @@ export function LibraryPage({
 
   function bookCategoryToSubject(slug: string): string {
     const map: Record<string, string> = {
+      ai: "Sun’iy intellekt",
       mathematics: 'Matematika',
       physics: 'Fizika',
       programming: 'Dasturlash',
@@ -232,6 +275,7 @@ export function LibraryPage({
         </div>
         <Select value={category} onChange={(e) => setCategory(e.target.value)} className="sm:w-48">
           <option value="all">{t.common.all}</option>
+          <option value="ai">Sun’iy intellekt</option>
           <option value="mathematics">Matematika</option>
           <option value="physics">Fizika</option>
           <option value="programming">Dasturlash</option>
@@ -252,14 +296,18 @@ export function LibraryPage({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {books.map((book) => {
-            const locked = book.isPremium && !hasPremiumAccess;
+            const previewLocked = Boolean(book.isPreviewLocked ?? (!hasPremiumAccess && book.pages > 10));
             const canDelete = Boolean(isAdmin || (user && book.uploadedBy === user.id));
             return (
               <Card key={book.id} className="overflow-hidden flex flex-col">
                 <div className={`aspect-[3/4] max-h-52 bg-gradient-to-br ${book.coverTone} p-5 flex flex-col justify-between text-white relative`}>
                   <div className="flex items-center justify-between gap-2 text-[11px] font-medium opacity-90">
-                    <span>{book.categorySlug} · {book.grade}</span>
-                    {book.isPremium && <span className="font-mono font-semibold text-amber-300">Pro</span>}
+                    <span>{bookCategoryToSubject(book.categorySlug)} · {book.grade}</span>
+                    {previewLocked ? (
+                      <span className="font-mono font-semibold text-amber-300">10 bet bepul</span>
+                    ) : book.isPremium ? (
+                      <span className="font-mono font-semibold text-amber-300">Pro</span>
+                    ) : null}
                   </div>
                   <div>
                     <h3 className="text-base font-bold leading-snug line-clamp-3">
@@ -274,22 +322,27 @@ export function LibraryPage({
                       {book.description}
                     </p>
                     <p className="text-[11px] text-slate-400 mt-2 tabular-nums">
-                      {book.pages} bet · {book.sampleContent.length} bob
+                      {book.pages} bet · {book.chapterCount ?? book.sampleContent.length} bob · PDF
                     </p>
                   </div>
                   <div className="mt-4 flex items-center gap-2">
                     <Button
                       size="sm"
                       className="flex-1"
-                      variant={locked ? 'outline' : 'primary'}
+                      variant={previewLocked ? 'outline' : 'primary'}
                       onClick={() => {
                         setActiveBook(book);
                         setPageIdx(0);
-                        if (user && !locked) saveProgress(book, book.progress?.currentPage || 1);
+                        if (user) {
+                          const targetPage = hasPremiumAccess
+                            ? book.progress?.currentPage || 1
+                            : Math.min(10, book.progress?.currentPage || 1);
+                          saveProgress(book, targetPage);
+                        }
                       }}
                     >
-                      {locked ? <Lock className="h-3.5 w-3.5" /> : <BookOpen className="h-3.5 w-3.5" />}
-                      {locked ? 'Premium' : 'O‘qish'}
+                      <BookOpen className="h-3.5 w-3.5" />
+                      {previewLocked ? '10 bet bepul' : 'O‘qish'}
                     </Button>
                     <Button
                       size="sm"
@@ -332,126 +385,171 @@ export function LibraryPage({
         onClose={() => setActiveBook(null)}
         maxWidth="max-w-3xl"
       >
-        {activeBook && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-              <span>
-                {activeBook.author} · {activeBook.pages} bet · Bob {pageIdx + 1}/{activeBook.sampleContent.length}
-              </span>
-              <div className="flex items-center gap-2">
-                {activeBook.allowDownload && (!activeBook.isPremium || hasPremiumAccess) && (
-                  <Button size="sm" variant="outline" onClick={() => handleDownloadBook(activeBook)}>
-                    <Download className="h-3.5 w-3.5" />
-                    Yuklab olish
-                  </Button>
-                )}
-                {onAskAi && (!activeBook.isPremium || hasPremiumAccess) && (
+        {activeBook && (() => {
+          const activePreviewLocked = Boolean(
+            activeBook.isPreviewLocked ?? (!hasPremiumAccess && activeBook.pages > 10)
+          );
+          const showUpgradeBanner = activePreviewLocked || (activeBook.isPremium && !hasPremiumAccess);
+          const canDownloadPdf = hasPremiumAccess && (activeBook.allowDownload || isAdmin);
+          const previewLimit = activeBook.previewPages ?? 10;
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+                <span>
+                  {activeBook.author} · {activeBook.pages} bet ·{' '}
+                  {activeBook.sampleContent.length > 0
+                    ? `Bob ${pageIdx + 1}/${activeBook.sampleContent.length}`
+                    : `${activeBook.chapterCount ?? 0} bob`}
+                  {activePreviewLocked ? ` · ${previewLimit} bet bepul` : ''}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => {
-                      onAskAi(
-                        `"${pickLocalized(lang, activeBook, 'title')}" kitobining ${pageIdx + 1}-bobi bo‘yicha qisqa konspekt va 3 ta tekshiruv savoli bering.`,
-                        bookCategoryToSubject(activeBook.categorySlug)
-                      );
-                      setActiveBook(null);
-                    }}
+                    onClick={() =>
+                      setPdfPreview({
+                        title: pickLocalized(lang, activeBook, 'title'),
+                        path: `/api/books/${activeBook.id}/pdf`,
+                        allowDownload: canDownloadPdf,
+                        isPreviewLocked: activePreviewLocked,
+                        previewPages: previewLimit,
+                        totalPages: activeBook.pages,
+                      })
+                    }
                   >
-                    <Bot className="h-3.5 w-3.5 text-indigo-600" />
-                    AI konspekt
+                    <FileText className="h-3.5 w-3.5 text-rose-400" />
+                    {activePreviewLocked ? `PDF ko‘rish (${previewLimit} bet)` : 'PDF ko‘rish'}
                   </Button>
-                )}
+                  {canDownloadPdf && (
+                    <Button size="sm" variant="outline" onClick={() => handleDownloadBook(activeBook)}>
+                      <Download className="h-3.5 w-3.5" />
+                      PDF yuklash
+                    </Button>
+                  )}
+                  {onAskAi && (!activeBook.isPremium || hasPremiumAccess || activeBook.sampleContent.length > 0) && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        onAskAi(
+                          `"${pickLocalized(lang, activeBook, 'title')}" kitobining ${pageIdx + 1}-bobi bo‘yicha qisqa konspekt va 3 ta tekshiruv savoli bering.`,
+                          bookCategoryToSubject(activeBook.categorySlug)
+                        );
+                        setActiveBook(null);
+                      }}
+                    >
+                      <Bot className="h-3.5 w-3.5 text-indigo-400" />
+                      AI konspekt
+                    </Button>
+                  )}
+                </div>
               </div>
-            </div>
 
-            {activeBook.isPremium && !hasPremiumAccess ? (
-              <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30 p-6 text-center space-y-3">
-                <Lock className="h-6 w-6 text-amber-600 mx-auto" />
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Ushbu qo‘llanma Premium / Pro foydalanuvchilar uchun
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
-                  Obunani faollashtirish uchun Marketplace bo‘limidan HUMO karta orqali to‘lov yuboring.
-                </p>
-                {onOpenMarketplace && (
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      setActiveBook(null);
-                      onOpenMarketplace();
-                    }}
-                  >
-                    Obunalarga o‘tish
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <>
-                {activeBook.sampleContent.length > 1 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {activeBook.sampleContent.map((_, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        onClick={() => {
-                          setPageIdx(i);
-                          saveProgress(activeBook, (i + 1) * 10);
-                        }}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
-                          pageIdx === i
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {i + 1}-bob
-                      </button>
-                    ))}
+              {showUpgradeBanner && (
+                <div className="rounded-xl border border-amber-800/70 bg-amber-950/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Crown className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-100/90 leading-relaxed">
+                      <p className="font-semibold text-amber-200">
+                        Bepul tarifda faqat dastlabki {previewLimit} bet ochiq
+                      </p>
+                      <p className="text-amber-200/75 mt-0.5">
+                        Qolgan {Math.max(0, activeBook.pages - previewLimit)} bet va PDF yuklab olish Premium tarifda ochiladi.
+                      </p>
+                    </div>
                   </div>
-                )}
-
-                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-6 prose-educore text-slate-800 dark:text-slate-200 min-h-[260px] max-h-[60vh] overflow-y-auto">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {activeBook.sampleContent[pageIdx] || ''}
-                  </ReactMarkdown>
+                  {onOpenMarketplace && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setActiveBook(null);
+                        onOpenMarketplace();
+                      }}
+                    >
+                      <Crown className="h-3.5 w-3.5" />
+                      Premium tarifga o‘tish
+                    </Button>
+                  )}
                 </div>
+              )}
 
-                <div className="flex items-center justify-between gap-3">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={pageIdx <= 0}
-                    onClick={() => {
-                      const next = pageIdx - 1;
-                      setPageIdx(next);
-                      saveProgress(activeBook, (next + 1) * 10);
-                    }}
-                  >
-                    Oldingi bob
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={pageIdx >= activeBook.sampleContent.length - 1}
-                    onClick={() => {
-                      const next = pageIdx + 1;
-                      setPageIdx(next);
-                      saveProgress(activeBook, (next + 1) * 10);
-                    }}
-                  >
-                    Keyingi bob
-                  </Button>
+              {activeBook.sampleContent.length > 0 ? (
+                <>
+                  {activeBook.sampleContent.length > 1 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeBook.sampleContent.map((_, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() => {
+                            setPageIdx(i);
+                            saveProgress(activeBook, hasPremiumAccess ? (i + 1) * 10 : Math.min(10, (i + 1) * 10));
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors ${
+                            pageIdx === i
+                              ? 'bg-indigo-600 text-white'
+                              : 'bg-slate-800 text-slate-300'
+                          }`}
+                        >
+                          {i + 1}-bob
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="rounded-xl border border-slate-800 bg-slate-950 p-6 prose-educore text-slate-200 min-h-[240px] max-h-[55vh] overflow-y-auto">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                      {activeBook.sampleContent[pageIdx] || ''}
+                    </ReactMarkdown>
+                  </div>
+
+                  {activeBook.sampleContent.length > 1 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={pageIdx <= 0}
+                        onClick={() => {
+                          const next = pageIdx - 1;
+                          setPageIdx(next);
+                          saveProgress(activeBook, hasPremiumAccess ? (next + 1) * 10 : Math.min(10, (next + 1) * 10));
+                        }}
+                      >
+                        Oldingi bob
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={pageIdx >= activeBook.sampleContent.length - 1}
+                        onClick={() => {
+                          const next = pageIdx + 1;
+                          setPageIdx(next);
+                          saveProgress(activeBook, hasPremiumAccess ? (next + 1) * 10 : Math.min(10, (next + 1) * 10));
+                        }}
+                      >
+                        Keyingi bob
+                      </Button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="rounded-xl border border-slate-800 bg-slate-950 p-6 text-center space-y-2">
+                  <p className="text-sm text-slate-300">
+                    Ushbu kitobni to‘g‘ridan-to‘g‘ri PDF ko‘rinishida ochib o‘qishingiz mumkin.
+                  </p>
                 </div>
-              </>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          );
+        })()}
       </Modal>
 
       <Modal open={showUpload} title="Kutubxonaga kitob qo‘shish" onClose={() => setShowUpload(false)} maxWidth="max-w-lg">
         <form onSubmit={handleUploadBook} className="space-y-3.5">
           <Input required value={titleUz} onChange={(e) => setTitleUz(e.target.value)} placeholder="Kitob nomi" />
           <div className="grid grid-cols-2 gap-3">
-            <Input required value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Muallif" />
+            <Input required value={author} onChange={(e) => setAuthor(e.target.value)} placeholder="Muallif (masalan: Azizbek Abduraimov)" />
             <Select value={bookCat} onChange={(e) => setBookCat(e.target.value)}>
+              <option value="ai">Sun’iy intellekt</option>
               <option value="mathematics">Matematika</option>
               <option value="physics">Fizika</option>
               <option value="programming">Dasturlash</option>
@@ -473,12 +571,27 @@ export function LibraryPage({
             />
           </div>
           <Input value={bookDesc} onChange={(e) => setBookDesc(e.target.value)} placeholder="Qisqa tavsif" />
+          <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 p-3 space-y-1.5">
+            <label className="text-xs font-medium text-slate-700 dark:text-slate-200 block">
+              Haqiqiy PDF fayl yuklash (ixtiyoriy, maks 5 MB)
+            </label>
+            <input
+              type="file"
+              accept="application/pdf,.pdf"
+              onChange={handlePdfFileSelect}
+              className="block w-full text-xs text-slate-500 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-indigo-700 hover:file:bg-indigo-100 dark:file:bg-indigo-950 dark:file:text-indigo-300"
+            />
+            {pdfFileName && (
+              <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono truncate">
+                Tanlandi: {pdfFileName}
+              </p>
+            )}
+          </div>
           <Textarea
-            required
-            rows={6}
+            rows={5}
             value={sampleText}
             onChange={(e) => setSampleText(e.target.value)}
-            placeholder="Kitob matni (Markdown qo‘llab-quvvatlanadi. Boblarni ajratish uchun alohida qatorda --- yozing)"
+            placeholder="Yoki kitob matnini yozing (Markdown qo‘llab-quvvatlanadi. Boblarni ajratish uchun alohida qatorda --- yozing). PDF fayl yuklanmasa, ushbu matndan avtomatik haqiqiy PDF yaratiladi."
           />
           <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
             <input
@@ -492,6 +605,27 @@ export function LibraryPage({
           <Button type="submit" className="w-full">{t.common.save}</Button>
         </form>
       </Modal>
+
+      <PdfViewerModal
+        open={Boolean(pdfPreview)}
+        title={pdfPreview?.title || ''}
+        pdfPath={pdfPreview?.path || null}
+        allowDownload={pdfPreview?.allowDownload ?? false}
+        isPreviewLocked={pdfPreview?.isPreviewLocked}
+        previewPages={pdfPreview?.previewPages}
+        totalPages={pdfPreview?.totalPages}
+        onUpgrade={
+          onOpenMarketplace
+            ? () => {
+                setPdfPreview(null);
+                setActiveBook(null);
+                onOpenMarketplace();
+              }
+            : undefined
+        }
+        onClose={() => setPdfPreview(null)}
+        onToast={onToast}
+      />
     </div>
   );
 }
@@ -509,6 +643,7 @@ interface VideoItem {
   embedUrl: string;
   description: string;
   isPremium: boolean;
+  isLocked?: boolean;
   views: number;
   progress: { completed: boolean } | null;
 }
@@ -581,6 +716,10 @@ export function VideosPage({
         method: 'POST',
         body: JSON.stringify({ completed: true, watchedSeconds: video.durationMinutes * 60 }),
       });
+      void saveVideoProgressSnapshot(video.id, {
+        watchedSeconds: video.durationMinutes * 60,
+        completed: true,
+      }).catch(() => {});
       onToast('+25 XP · Video dars tugallandi', 'success');
       loadVideos();
     } catch (err) {
@@ -631,7 +770,7 @@ export function VideosPage({
     subjectFilter === 'all' ? videos : videos.filter((v) => v.subject === subjectFilter);
   const embed = safeEmbedUrl(active?.embedUrl);
   const watchLink = youtubeWatchUrl(active?.embedUrl);
-  const activeLocked = Boolean(active?.isPremium && !hasPremiumAccess);
+  const activeLocked = Boolean(active?.isLocked ?? (active?.isPremium && !hasPremiumAccess));
 
   return (
     <div className="space-y-6">
@@ -766,7 +905,7 @@ export function VideosPage({
 
         <div className="lg:col-span-4 space-y-2.5 max-h-[680px] overflow-y-auto">
           {filteredVideos.map((v) => {
-            const locked = v.isPremium && !hasPremiumAccess;
+            const locked = Boolean(v.isLocked ?? (v.isPremium && !hasPremiumAccess));
             return (
               <Card
                 key={v.id}

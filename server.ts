@@ -12,6 +12,7 @@ import { aiRouter } from './server/routes/ai.ts';
 import { contentRouter } from './server/routes/content.ts';
 import { communityRouter } from './server/routes/community.ts';
 import { adminRouter } from './server/routes/admin.ts';
+import { rolesRouter } from './server/routes/roles.ts';
 import { attachChatWebSocket } from './server/ws/chat.ts';
 import { getDb } from './server/db/store.ts';
 
@@ -45,6 +46,7 @@ async function bootstrap() {
   app.use('/api', contentRouter);
   app.use('/api', communityRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/roles', rolesRouter);
 
   // JSON error handler for API routes
   app.use('/api', (_req, res) => {

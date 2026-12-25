@@ -148,33 +148,222 @@ communityRouter.post('/chats/:id/messages', requireAuth, async (req, res) => {
 });
 
 // --- Competitions & Olympiads ---
+type RuntimeCompStatus = 'upcoming' | 'live' | 'finished';
+
+function getCompRuntimeStatus(comp: { status: string; startsAt: string; endsAt: string }, nowMs = Date.now()): RuntimeCompStatus {
+  if (comp.status === 'finished') return 'finished';
+  const startMs = new Date(comp.startsAt).getTime();
+  const endMs = new Date(comp.endsAt).getTime();
+  if (Number.isFinite(endMs) && nowMs >= endMs) return 'finished';
+  if (comp.status === 'live') return 'live';
+  if (Number.isFinite(startMs) && nowMs >= startMs && (!Number.isFinite(endMs) || nowMs < endMs)) {
+    return 'live';
+  }
+  return 'upcoming';
+}
+
+function getUserLeaderboardRank(db: ReturnType<typeof getDb>, userId: string): number | null {
+  const ranked = db.users
+    .filter((u) => !u.isSuspended)
+    .map((u) => {
+      const p = db.profiles.find((pr) => pr.userId === u.id);
+      return { userId: u.id, xp: p?.xp ?? 0 };
+    })
+    .sort((a, b) => b.xp - a.xp);
+  const idx = ranked.findIndex((r) => r.userId === userId);
+  return idx === -1 ? null : idx + 1;
+}
+
+function checkCompEligibility(
+  db: ReturnType<typeof getDb>,
+  comp: {
+    visibility?: 'public' | 'private';
+    allowedUserIds?: string[];
+    minLeaderboardRank?: number | null;
+  },
+  user: Express.Request['user'] | undefined
+) {
+  const visibility = comp.visibility === 'private' ? 'private' : 'public';
+  const allowedIds = Array.isArray(comp.allowedUserIds) ? comp.allowedUserIds : [];
+  const minRank = typeof comp.minLeaderboardRank === 'number' && comp.minLeaderboardRank > 0 ? comp.minLeaderboardRank : null;
+
+  let accessRuleText = 'Barcha foydalanuvchilar uchun ochiq';
+  if (visibility === 'private') {
+    if (minRank && allowedIds.length > 0) {
+      accessRuleText = `Reytingda Top ${minRank} yoki maxsus taklif`;
+    } else if (minRank) {
+      accessRuleText = `Reytingda Top ${minRank} talab qilinadi`;
+    } else if (allowedIds.length > 0) {
+      accessRuleText = 'Faqat admin tanlagan ishtirokchilar';
+    } else {
+      accessRuleText = 'Maxfiy (admin tasdig‘i talab qilinadi)';
+    }
+  }
+
+  const userRank = user ? getUserLeaderboardRank(db, user.id) : null;
+
+  if (visibility === 'public') {
+    return { eligible: true, reason: 'Ochiq olimpiada', userRank, accessRuleText };
+  }
+  if (!user) {
+    return { eligible: false, reason: 'Kirish uchun tizimga kiring.', userRank: null, accessRuleText };
+  }
+  if (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') {
+    return { eligible: true, reason: 'Administrator ruxsati', userRank, accessRuleText };
+  }
+  if (allowedIds.includes(user.id)) {
+    return { eligible: true, reason: 'Maxsus taklifnoma bilan ruxsat berilgan', userRank, accessRuleText };
+  }
+  if (minRank !== null && userRank !== null && userRank <= minRank) {
+    return { eligible: true, reason: `Reytingingiz #${userRank} (Top ${minRank} talabiga mos)`, userRank, accessRuleText };
+  }
+  return {
+    eligible: false,
+    reason: minRank
+      ? `Ushbu maxfiy olimpiada Top ${minRank} (hozirgi o‘rningiz: ${userRank ? `#${userRank}` : '—'}) yoki admin tanlagan ishtirokchilar uchun.`
+      : 'Ushbu maxfiy olimpiadaga faqat admin taklif qilgan ishtirokchilar kira oladi.',
+    userRank,
+    accessRuleText,
+  };
+}
+
+function formatCompetitionForViewer(
+  db: ReturnType<typeof getDb>,
+  comp: ReturnType<typeof getDb>['competitions'][number],
+  user: Express.Request['user'] | undefined
+) {
+  const nowMs = Date.now();
+  const runtimeStatus = getCompRuntimeStatus(comp, nowMs);
+  const visibility = comp.visibility === 'private' ? 'private' : 'public';
+  const eligibility = checkCompEligibility(db, comp, user);
+  const isAdmin = user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN';
+
+  const rawProblems = Array.isArray(comp.problems) ? comp.problems : [];
+  const normalizedProblems = rawProblems.map((p, idx) => ({
+    ...p,
+    label: p.label || String.fromCharCode(65 + idx),
+  }));
+
+  const canViewProblems = isAdmin || (eligibility.eligible && runtimeStatus !== 'upcoming');
+
+  const myReg = user
+    ? db.competitionRegistrations.find((r) => r.competitionId === comp.id && r.userId === user.id) || null
+    : null;
+
+  const myCertificate =
+    user && myReg?.certificateId
+      ? db.certificates.find((c) => c.id === myReg.certificateId && c.userId === user.id) || null
+      : user
+      ? db.certificates.find((c) => c.kind === 'competition' && c.refId === comp.id && c.userId === user.id) || null
+      : null;
+
+  const leaderboard = db.competitionRegistrations
+    .filter((r) => r.competitionId === comp.id && r.score !== null)
+    .sort((a, b) => {
+      const diff = (b.score ?? 0) - (a.score ?? 0);
+      if (diff !== 0) return diff;
+      return (a.submittedAt || a.registeredAt).localeCompare(b.submittedAt || b.registeredAt);
+    })
+    .slice(0, 20)
+    .map((r, idx) => {
+      const cert = r.certificateId
+        ? db.certificates.find((c) => c.id === r.certificateId)
+        : db.certificates.find((c) => c.kind === 'competition' && c.refId === comp.id && c.userId === r.userId);
+      return {
+        id: r.id,
+        userId: r.userId,
+        userName: r.userName,
+        score: r.score,
+        rank: r.rank ?? idx + 1,
+        submittedAt: r.submittedAt,
+        hasCertificate: Boolean(cert),
+        rankLabel: cert?.rankLabel || null,
+      };
+    });
+
+  return {
+    id: comp.id,
+    titleUz: comp.titleUz,
+    titleEn: comp.titleEn,
+    titleRu: comp.titleRu,
+    categorySlug: comp.categorySlug,
+    description: comp.description,
+    rules: comp.rules,
+    prizeText: comp.prizeText,
+    difficulty: comp.difficulty,
+    startsAt: comp.startsAt,
+    endsAt: comp.endsAt,
+    maxParticipants: comp.maxParticipants,
+    registeredCount: comp.registeredCount,
+    status: comp.status,
+    runtimeStatus,
+    serverNow: new Date(nowMs).toISOString(),
+    visibility,
+    minLeaderboardRank: comp.minLeaderboardRank ?? null,
+    allowedCount: Array.isArray(comp.allowedUserIds) ? comp.allowedUserIds.length : 0,
+    eligibility,
+    problemsCount: normalizedProblems.length,
+    problemLabels: normalizedProblems.map((p) => p.label),
+    problemsLocked: !canViewProblems,
+    problems: canViewProblems ? normalizedProblems : [],
+    sampleProblem: canViewProblems ? comp.sampleProblem : '',
+    myRegistration: myReg,
+    myCertificate,
+    leaderboard,
+    createdAt: comp.createdAt,
+  };
+}
+
 communityRouter.get('/competitions', optionalAuth, (req, res) => {
   const db = getDb();
-  const list = db.competitions.map((comp) => {
-    const myReg = req.user
-      ? db.competitionRegistrations.find((r) => r.competitionId === comp.id && r.userId === req.user!.id) || null
-      : null;
-    const leaderboard = db.competitionRegistrations
-      .filter((r) => r.competitionId === comp.id && r.score !== null)
-      .sort((a, b) => (b.score || 0) - (a.score || 0))
-      .slice(0, 10);
-    return { ...comp, myRegistration: myReg, leaderboard };
-  });
-  res.json({ competitions: list });
+  const list = db.competitions
+    .map((comp) => formatCompetitionForViewer(db, comp, req.user))
+    .sort((a, b) => {
+      const order = { live: 0, upcoming: 1, finished: 2 };
+      const diff = order[a.runtimeStatus] - order[b.runtimeStatus];
+      if (diff !== 0) return diff;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+  res.json({ competitions: list, serverNow: new Date().toISOString() });
+});
+
+communityRouter.get('/competitions/:id', optionalAuth, (req, res) => {
+  const db = getDb();
+  const comp = db.competitions.find((c) => c.id === req.params.id);
+  if (!comp) {
+    res.status(404).json({ error: 'Olimpiada topilmadi.' });
+    return;
+  }
+  const formatted = formatCompetitionForViewer(db, comp, req.user);
+  res.json({ competition: formatted, serverNow: formatted.serverNow });
 });
 
 communityRouter.post('/competitions/:id/register', requireAuth, async (req, res) => {
   const db = getDb();
   const comp = db.competitions.find((c) => c.id === req.params.id);
   if (!comp) {
-    res.status(404).json({ error: 'Competition not found' });
+    res.status(404).json({ error: 'Olimpiada topilmadi.' });
+    return;
+  }
+  const eligibility = checkCompEligibility(db, comp, req.user);
+  if (!eligibility.eligible) {
+    res.status(403).json({ error: eligibility.reason });
+    return;
+  }
+  const runtimeStatus = getCompRuntimeStatus(comp);
+  if (runtimeStatus === 'finished') {
+    res.status(400).json({ error: 'Ushbu olimpiada allaqachon yakunlangan.' });
     return;
   }
   let reg = db.competitionRegistrations.find(
     (r) => r.competitionId === comp.id && r.userId === req.user!.id
   );
   if (reg) {
-    res.json({ registration: reg });
+    res.json({ registration: reg, competition: formatCompetitionForViewer(db, comp, req.user) });
+    return;
+  }
+  if (comp.registeredCount >= comp.maxParticipants && req.user!.role !== 'ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
+    res.status(409).json({ error: 'Ishtirokchilar soni to‘lgan.' });
     return;
   }
   reg = {
@@ -183,27 +372,136 @@ communityRouter.post('/competitions/:id/register', requireAuth, async (req, res)
     userId: req.user!.id,
     userName: req.user!.fullName,
     submissionText: '',
+    problemSubmissions: {},
     score: null,
     rank: null,
+    certificateId: null,
     submittedAt: null,
     registeredAt: new Date().toISOString(),
   };
   db.competitionRegistrations.push(reg);
   comp.registeredCount += 1;
   awardXP(req.user!.id, 30, `Olimpiadaga ro'yxatdan o'tdi: ${comp.titleUz}`, 'comp_reg', comp.id);
-  pushNotification(req.user!.id, 'Olimpiada tasdiqlandi', `${comp.titleUz} musobaqasiga muvaffaqiyatli yozildingiz.`, 'competition', 'competitions');
+  pushNotification(
+    req.user!.id,
+    'Olimpiada tasdiqlandi',
+    `${comp.titleUz} musobaqasiga muvaffaqiyatli yozildingiz. Boshlanish vaqti kelganda masalalar avtomatik ochiladi.`,
+    'competition',
+    'competitions'
+  );
   await saveDb();
-  res.status(201).json({ registration: reg });
+  res.status(201).json({ registration: reg, competition: formatCompetitionForViewer(db, comp, req.user) });
+});
+
+communityRouter.post('/competitions/:id/problems/:problemId/submit', requireAuth, async (req, res) => {
+  const db = getDb();
+  const comp = db.competitions.find((c) => c.id === req.params.id);
+  if (!comp) {
+    res.status(404).json({ error: 'Olimpiada topilmadi.' });
+    return;
+  }
+  const eligibility = checkCompEligibility(db, comp, req.user);
+  if (!eligibility.eligible) {
+    res.status(403).json({ error: eligibility.reason });
+    return;
+  }
+  const runtimeStatus = getCompRuntimeStatus(comp);
+  if (runtimeStatus === 'upcoming') {
+    res.status(400).json({ error: 'Olimpiada hali boshlanmagan. Boshlanish vaqtini kuting.' });
+    return;
+  }
+  if (runtimeStatus === 'finished') {
+    res.status(400).json({ error: 'Olimpiada yakunlangan. Yechim qabul qilinmaydi.' });
+    return;
+  }
+  const problem = (comp.problems || []).find((p) => p.id === req.params.problemId);
+  if (!problem) {
+    res.status(404).json({ error: 'Masala topilmadi.' });
+    return;
+  }
+  const answer = String(req.body?.answer || '').trim().slice(0, 8000);
+  if (!answer) {
+    res.status(400).json({ error: 'Yechimingizni kiriting.' });
+    return;
+  }
+
+  let reg = db.competitionRegistrations.find(
+    (r) => r.competitionId === comp.id && r.userId === req.user!.id
+  );
+  const nowIso = new Date().toISOString();
+  if (!reg) {
+    reg = {
+      id: createId('creg'),
+      competitionId: comp.id,
+      userId: req.user!.id,
+      userName: req.user!.fullName,
+      submissionText: '',
+      problemSubmissions: {},
+      score: null,
+      rank: null,
+      certificateId: null,
+      submittedAt: nowIso,
+      registeredAt: nowIso,
+    };
+    db.competitionRegistrations.push(reg);
+    comp.registeredCount += 1;
+  }
+  if (!reg.problemSubmissions) reg.problemSubmissions = {};
+  const isFirstSubmissionForProblem = !reg.problemSubmissions[problem.id];
+  reg.problemSubmissions[problem.id] = {
+    answer,
+    submittedAt: nowIso,
+    score: reg.problemSubmissions[problem.id]?.score ?? null,
+    feedback: reg.problemSubmissions[problem.id]?.feedback,
+  };
+  reg.submittedAt = nowIso;
+
+  // Keep combined text synced for legacy exports/previews
+  reg.submissionText = (comp.problems || [])
+    .filter((p) => reg!.problemSubmissions?.[p.id])
+    .map((p) => `[${p.label}] ${p.title}:\n${reg!.problemSubmissions![p.id].answer}`)
+    .join('\n\n')
+    .slice(0, 12000);
+
+  if (isFirstSubmissionForProblem) {
+    awardXP(
+      req.user!.id,
+      20,
+      `Olimpiada masalasi (${problem.label}) yuborildi: ${comp.titleUz}`,
+      'comp_problem_submit',
+      `${comp.id}:${problem.id}`
+    );
+  }
+  await saveDb();
+  res.json({
+    registration: reg,
+    awardedXp: isFirstSubmissionForProblem ? 20 : 0,
+    competition: formatCompetitionForViewer(db, comp, req.user),
+  });
 });
 
 communityRouter.post('/competitions/:id/submit', requireAuth, async (req, res) => {
   const db = getDb();
   const comp = db.competitions.find((c) => c.id === req.params.id);
   if (!comp) {
-    res.status(404).json({ error: 'Competition not found' });
+    res.status(404).json({ error: 'Olimpiada topilmadi.' });
     return;
   }
-  const submissionText = String(req.body?.submissionText || '').trim().slice(0, 6000);
+  const eligibility = checkCompEligibility(db, comp, req.user);
+  if (!eligibility.eligible) {
+    res.status(403).json({ error: eligibility.reason });
+    return;
+  }
+  const runtimeStatus = getCompRuntimeStatus(comp);
+  if (runtimeStatus === 'upcoming') {
+    res.status(400).json({ error: 'Olimpiada hali boshlanmagan.' });
+    return;
+  }
+  if (runtimeStatus === 'finished') {
+    res.status(400).json({ error: 'Olimpiada yakunlangan.' });
+    return;
+  }
+  const submissionText = String(req.body?.submissionText || '').trim().slice(0, 8000);
   if (!submissionText) {
     res.status(400).json({ error: 'Yechimingizni kiriting' });
     return;
@@ -211,6 +509,7 @@ communityRouter.post('/competitions/:id/submit', requireAuth, async (req, res) =
   let reg = db.competitionRegistrations.find(
     (r) => r.competitionId === comp.id && r.userId === req.user!.id
   );
+  const nowIso = new Date().toISOString();
   if (!reg) {
     reg = {
       id: createId('creg'),
@@ -218,16 +517,18 @@ communityRouter.post('/competitions/:id/submit', requireAuth, async (req, res) =
       userId: req.user!.id,
       userName: req.user!.fullName,
       submissionText,
+      problemSubmissions: {},
       score: null,
       rank: null,
-      submittedAt: new Date().toISOString(),
-      registeredAt: new Date().toISOString(),
+      certificateId: null,
+      submittedAt: nowIso,
+      registeredAt: nowIso,
     };
     db.competitionRegistrations.push(reg);
     comp.registeredCount += 1;
   } else {
     reg.submissionText = submissionText;
-    reg.submittedAt = new Date().toISOString();
+    reg.submittedAt = nowIso;
   }
   awardXP(req.user!.id, 50, `Olimpiada yechimi topshirildi: ${comp.titleUz}`, 'comp_submit', comp.id);
   await saveDb();
@@ -546,4 +847,80 @@ communityRouter.post('/reports', requireAuth, async (req, res) => {
   getDb().reportedContent.unshift(report);
   await saveDb();
   res.status(201).json({ report });
+});
+
+// --- News & Platform Updates Hub ---
+communityRouter.get('/news', optionalAuth, (req, res) => {
+  const db = getDb();
+  const category = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+  const userId = req.user?.id || null;
+
+  let items = db.announcements.map((ann) => {
+    const likesArr = Array.isArray(ann.likes) ? ann.likes : [];
+    return {
+      id: ann.id,
+      title: ann.title,
+      body: ann.body,
+      audience: ann.audience,
+      category: ann.category || 'announcement',
+      isPinned: Boolean(ann.isPinned),
+      ctaLabel: ann.ctaLabel || null,
+      ctaView: ann.ctaView || null,
+      likesCount: likesArr.length,
+      hasLiked: userId ? likesArr.includes(userId) : false,
+      views: ann.views ?? 0,
+      createdBy: ann.createdBy,
+      createdAt: ann.createdAt,
+    };
+  });
+
+  if (category && category !== 'all') {
+    items = items.filter((item) => item.category === category);
+  }
+  if (q) {
+    items = items.filter((item) =>
+      `${item.title} ${item.body} ${item.createdBy}`.toLowerCase().includes(q)
+    );
+  }
+
+  items.sort((a, b) => {
+    if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  res.json({ news: items });
+});
+
+communityRouter.post('/news/:id/like', requireAuth, async (req, res) => {
+  const db = getDb();
+  const ann = db.announcements.find((a) => a.id === req.params.id);
+  if (!ann) {
+    res.status(404).json({ error: 'Yangilik topilmadi.' });
+    return;
+  }
+  if (!Array.isArray(ann.likes)) ann.likes = [];
+  const uid = req.user!.id;
+  const idx = ann.likes.indexOf(uid);
+  let hasLiked = false;
+  if (idx === -1) {
+    ann.likes.push(uid);
+    hasLiked = true;
+  } else {
+    ann.likes.splice(idx, 1);
+  }
+  await saveDb();
+  res.json({ id: ann.id, likesCount: ann.likes.length, hasLiked });
+});
+
+communityRouter.post('/news/:id/view', optionalAuth, async (req, res) => {
+  const db = getDb();
+  const ann = db.announcements.find((a) => a.id === req.params.id);
+  if (!ann) {
+    res.status(404).json({ error: 'Yangilik topilmadi.' });
+    return;
+  }
+  ann.views = (ann.views ?? 0) + 1;
+  await saveDb();
+  res.json({ id: ann.id, views: ann.views });
 });

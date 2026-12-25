@@ -3,6 +3,7 @@ import type { Language } from '../types';
 export type NavKey =
   | 'dashboard'
   | 'ai-tutor'
+  | 'code-ai'
   | 'courses'
   | 'quizzes'
   | 'library'
@@ -10,8 +11,12 @@ export type NavKey =
   | 'mentors'
   | 'competitions'
   | 'leaderboard'
+  | 'news'
   | 'marketplace'
   | 'profile'
+  | 'teacher-panel'
+  | 'mentor-panel'
+  | 'moderator-panel'
   | 'admin';
 
 const dict = {
@@ -20,6 +25,7 @@ const dict = {
     nav: {
       dashboard: 'Boshqaruv paneli',
       'ai-tutor': 'AI Ustoz',
+      'code-ai': 'Kod AI',
       courses: 'Kurslar',
       quizzes: 'Testlar',
       library: 'Kutubxona',
@@ -27,8 +33,12 @@ const dict = {
       mentors: 'Mentorlar',
       competitions: 'Olimpiadalar',
       leaderboard: 'Reyting',
+      news: 'Yangiliklar',
       marketplace: 'Premium & Bozor',
       profile: 'Profil',
+      'teacher-panel': 'O‘qituvchi paneli',
+      'mentor-panel': 'Mentor paneli',
+      'moderator-panel': 'Moderator paneli',
       admin: 'Admin panel',
     },
     groups: {
@@ -133,6 +143,7 @@ const dict = {
     nav: {
       dashboard: 'Dashboard',
       'ai-tutor': 'AI Tutor',
+      'code-ai': 'Code AI',
       courses: 'Courses',
       quizzes: 'Quizzes',
       library: 'Library',
@@ -140,8 +151,12 @@ const dict = {
       mentors: 'Mentors',
       competitions: 'Olympiads',
       leaderboard: 'Leaderboard',
+      news: 'News',
       marketplace: 'Premium & Store',
       profile: 'Profile',
+      'teacher-panel': 'Teacher Panel',
+      'mentor-panel': 'Mentor Panel',
+      'moderator-panel': 'Moderator Panel',
       admin: 'Admin Panel',
     },
     groups: {
@@ -246,6 +261,7 @@ const dict = {
     nav: {
       dashboard: 'Панель',
       'ai-tutor': 'AI Устоз',
+      'code-ai': 'Код AI',
       courses: 'Курсы',
       quizzes: 'Тесты',
       library: 'Библиотека',
@@ -253,8 +269,12 @@ const dict = {
       mentors: 'Менторы',
       competitions: 'Олимпиады',
       leaderboard: 'Рейтинг',
+      news: 'Новости',
       marketplace: 'Премиум и магазин',
       profile: 'Профиль',
+      'teacher-panel': 'Панель учителя',
+      'mentor-panel': 'Панель ментора',
+      'moderator-panel': 'Панель модератора',
       admin: 'Админ-панель',
     },
     groups: {

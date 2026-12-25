@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from 'react';
+import { signInWithPopup } from 'firebase/auth';
 import { apiFetch, setAccessToken } from '../api/client';
+import { auth, googleProvider } from '../lib/firebase';
+import { ensureUserRecordInFirestore } from '../lib/firestoreSync';
 import type { AuthUser, Language, UserProfile } from '../types';
 import { Button, Input, Modal, Select } from './ui/Primitives';
 
 interface AuthModalProps {
   open: boolean;
-  initialMode?: 'login' | 'register' | 'forgot' | 'admin';
+  initialMode?: 'login' | 'register' | 'forgot';
   lang: Language;
   onClose: () => void;
   onSuccess: (user: AuthUser, profile: UserProfile) => void;
 }
 
 export function AuthModal({ open, initialMode = 'login', lang, onClose, onSuccess }: AuthModalProps) {
-  const [mode, setMode] = useState<'login' | 'register' | 'forgot' | 'admin'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
-  const [requiresPasscode, setRequiresPasscode] = useState(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -26,19 +27,11 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
   const [role, setRole] = useState<'STUDENT' | 'MENTOR' | 'TEACHER' | 'COURSE_CREATOR'>('STUDENT');
   const [grade, setGrade] = useState('9-sinf');
   const [school, setSchool] = useState('');
-  const [passcode, setPasscode] = useState('');
-
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
     setError('');
     setNotice('');
-    apiFetch<{ needsAdminSetup: boolean; requiresPasscode: boolean }>('/api/auth/bootstrap-status')
-      .then((res) => {
-        setNeedsAdminSetup(res.needsAdminSetup);
-        setRequiresPasscode(res.requiresPasscode);
-      })
-      .catch(() => {});
   }, [open, initialMode]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -53,20 +46,6 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
           body: JSON.stringify({ email }),
         });
         setNotice(res.message);
-        return;
-      }
-
-      if (mode === 'admin') {
-        const res = await apiFetch<{ accessToken: string; user: AuthUser; profile: UserProfile }>(
-          '/api/auth/bootstrap-admin',
-          {
-            method: 'POST',
-            body: JSON.stringify({ email, fullName, username, password, passcode }),
-          }
-        );
-        setAccessToken(res.accessToken);
-        onSuccess(res.user, res.profile);
-        onClose();
         return;
       }
 
@@ -88,7 +67,7 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
         '/api/auth/login',
         {
           method: 'POST',
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ email: email.trim(), password }),
         }
       );
       setAccessToken(res.accessToken);
@@ -101,13 +80,37 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
     }
   }
 
+  async function handleGoogleSignIn() {
+    setError('');
+    setNotice('');
+    setLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      const idToken = await cred.user.getIdToken();
+      const res = await apiFetch<{ accessToken: string; user: AuthUser; profile: UserProfile }>(
+        '/api/auth/google',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+      setAccessToken(res.accessToken);
+      void ensureUserRecordInFirestore(res.user, res.profile).catch(() => {});
+      onSuccess(res.user, res.profile);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google bilan kirishda xatolik');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const title =
     mode === 'login'
       ? lang === 'en' ? 'Sign in to EduCore-AI' : lang === 'ru' ? 'Вход в EduCore-AI' : 'EduCore-AI ga kirish'
       : mode === 'register'
       ? lang === 'en' ? 'Create Account' : lang === 'ru' ? 'Регистрация' : "Ro'yxatdan o'tish"
-      : mode === 'admin'
-      ? 'Super Admin Setup'
       : lang === 'en' ? 'Reset Password' : lang === 'ru' ? 'Сброс пароля' : 'Parolni tiklash';
 
   return (
@@ -131,17 +134,6 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
         >
           {lang === 'en' ? 'Register' : lang === 'ru' ? 'Регистрация' : "Ro'yxatdan o'tish"}
         </button>
-        {needsAdminSetup && (
-          <button
-            type="button"
-            onClick={() => { setMode('admin'); setError(''); setNotice(''); }}
-            className={`flex-1 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              mode === 'admin' ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs' : 'text-slate-500 dark:text-slate-400'
-            }`}
-          >
-            Admin Setup
-          </button>
-        )}
       </div>
 
       {error && (
@@ -156,7 +148,7 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
       )}
 
       <form onSubmit={handleSubmit} className="space-y-3.5">
-        {(mode === 'register' || mode === 'admin') && (
+        {mode === 'register' && (
           <>
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
@@ -185,14 +177,15 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
 
         <div>
           <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">
-            Email
+            {mode === 'login' ? 'Email yoki Login' : 'Email'}
           </label>
           <Input
-            type="email"
+            type={mode === 'login' ? 'text' : 'email'}
+            autoComplete={mode === 'login' ? 'username' : 'email'}
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="name@school.uz"
+            placeholder={mode === 'login' ? 'email@school.uz yoki login' : 'name@school.uz'}
           />
         </div>
 
@@ -240,22 +233,14 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
               </label>
               <Input value={school} onChange={(e) => setSchool(e.target.value)} placeholder="Toshkent 1-sonli IDUM" />
             </div>
-          </div>
-        )}
-
-        {mode === 'admin' && (
-          <div className="space-y-2 rounded-lg border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/30 p-3 text-xs text-slate-600 dark:text-slate-300">
-            <p>
-              Birinchi Super Administrator hisobini bir martalik faollashtirish. Bu amal yakunlangandan so‘ng yopiladi.
-            </p>
-            {requiresPasscode && (
-              <Input
-                required
-                type="password"
-                value={passcode}
-                onChange={(e) => setPasscode(e.target.value)}
-                placeholder="ADMIN_BOOTSTRAP_PASSCODE"
-              />
+            {role !== 'STUDENT' && (
+              <p className="col-span-2 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 px-3 py-2 text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
+                {lang === 'en'
+                  ? 'Mentor, Teacher, and Course Creator accounts start as Student until approved by an administrator.'
+                  : lang === 'ru'
+                  ? 'Роли Mentor, Teacher и Course Creator активируются после одобрения администратора.'
+                  : 'Mentor, Teacher va Course Creator huquqlari administrator tasdiqlaganidan so‘ng ochiladi. Ungacha talaba sifatida foydalanasiz.'}
+              </p>
             )}
           </div>
         )}
@@ -267,10 +252,31 @@ export function AuthModal({ open, initialMode = 'login', lang, onClose, onSucces
             ? lang === 'en' ? 'Sign In' : lang === 'ru' ? 'Войти' : 'Kirish'
             : mode === 'register'
             ? lang === 'en' ? 'Create Account' : lang === 'ru' ? 'Создать аккаунт' : "Hisob yaratish"
-            : mode === 'admin'
-            ? 'Claim Super Admin'
             : lang === 'en' ? 'Send Reset Request' : lang === 'ru' ? 'Отправить' : "So'rov yuborish"}
         </Button>
+
+        {(mode === 'login' || mode === 'register') && (
+          <div className="pt-2 space-y-2.5">
+            <div className="flex items-center gap-2 text-[11px] text-slate-400">
+              <span className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+              <span>{lang === 'en' ? 'or' : lang === 'ru' ? 'или' : 'yoki'}</span>
+              <span className="flex-1 h-px bg-slate-200 dark:bg-slate-800" />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              disabled={loading}
+              onClick={handleGoogleSignIn}
+            >
+              {lang === 'en'
+                ? 'Continue with Google'
+                : lang === 'ru'
+                ? 'Продолжить через Google'
+                : 'Google bilan kirish (doimiy baza)'}
+            </Button>
+          </div>
+        )}
 
         {mode === 'login' && (
           <div className="flex justify-center pt-1">

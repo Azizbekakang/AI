@@ -10,7 +10,7 @@ import {
   Bar,
   CartesianGrid,
 } from 'recharts';
-import { ArrowRight, CheckCircle2, Circle, RefreshCw } from 'lucide-react';
+import { ArrowRight, BookMarked, CheckCircle2, Circle, Code2, RefreshCw, ShieldCheck, UserCheck } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { getT } from '../lib/i18n';
 import { formatDateShort, pickLocalized } from '../lib/utils';
@@ -136,10 +136,40 @@ export function DashboardPage({
         title={`${t.dashboard.welcome}, ${user.fullName.split(' ')[0]}`}
         subtitle={`${user.uniqueCode} · ${data.profile.grade} · ${t.dashboard.subtitle}`}
         actions={
-          <Button onClick={() => onNavigate('ai-tutor')}>
-            EduCore AI Ustoz
-            <ArrowRight className="h-4 w-4" />
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {(user.role === 'TEACHER' || user.role === 'COURSE_CREATOR') && (
+              <Button variant="outline" onClick={() => onNavigate('teacher-panel')}>
+                <BookMarked className="h-4 w-4" />
+                O‘qituvchi paneli
+              </Button>
+            )}
+            {user.role === 'MENTOR' && (
+              <Button variant="outline" onClick={() => onNavigate('mentor-panel')}>
+                <UserCheck className="h-4 w-4" />
+                Mentor paneli
+              </Button>
+            )}
+            {user.role === 'MODERATOR' && (
+              <Button variant="outline" onClick={() => onNavigate('moderator-panel')}>
+                <ShieldCheck className="h-4 w-4" />
+                Moderator paneli
+              </Button>
+            )}
+            {(user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') && (
+              <Button variant="outline" onClick={() => onNavigate('admin')}>
+                <ShieldCheck className="h-4 w-4" />
+                Admin panel
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => onNavigate('code-ai')}>
+              <Code2 className="h-4 w-4" />
+              Kod AI
+            </Button>
+            <Button onClick={() => onNavigate('ai-tutor')}>
+              EduCore AI Ustoz
+              <ArrowRight className="h-4 w-4" />
+            </Button>
+          </div>
         }
       />
 
@@ -189,7 +219,7 @@ export function DashboardPage({
               ? 'EduCore Pro (Admin)'
               : data.profile.isPremium
               ? `EduCore ${(data.profile.premiumPlanCode || 'plus').toUpperCase()}`
-              : 'Starter'}
+              : 'Bepul (10/kun)'}
           </p>
         </div>
       </div>
@@ -406,18 +436,28 @@ export function DashboardPage({
         </div>
       </div>
 
-      {/* Announcements */}
+      {/* News & PDF Highlights */}
       {data.announcements.length > 0 && (
         <Card className="p-5">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-3">
-            E’lonlar · {data.upcomingCompetitions.length} {t.nav.competitions.toLowerCase()}
-          </p>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              So‘nggi yangiliklar & PDF qo‘llanmalar · {data.upcomingCompetitions.length} {t.nav.competitions.toLowerCase()}
+            </p>
+            <Button variant="ghost" size="sm" onClick={() => onNavigate('news')}>
+              {t.common.viewAll}
+            </Button>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {data.announcements.slice(0, 2).map((ann) => (
-              <div key={ann.id} className="space-y-1">
-                <p className="text-sm font-semibold text-slate-900 dark:text-white">{ann.title}</p>
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{ann.body}</p>
-              </div>
+              <button
+                key={ann.id}
+                type="button"
+                onClick={() => onNavigate('news')}
+                className="text-left rounded-lg p-3 -m-1 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors space-y-1"
+              >
+                <p className="text-sm font-semibold text-slate-900 dark:text-white line-clamp-1">{ann.title}</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">{ann.body}</p>
+              </button>
             ))}
           </div>
         </Card>

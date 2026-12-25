@@ -1,11 +1,68 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
 import { z } from 'zod';
 import { awardXP, getDb, getOrCreateProfile, pushNotification, saveDb } from '../db/store.ts';
 import { optionalAuth, requireAuth, requireRoles } from '../middleware/auth.ts';
-import type { Course, Lesson, Quiz, QuizAttempt } from '../types.ts';
+import type { Course, DatabaseSchema, Lesson, Quiz, QuizAttempt, User } from '../types.ts';
+import { getEffectiveAiLimit } from '../services/gemini.ts';
+import {
+  generateBookPdfBuffer,
+  generateCertificatePdfBuffer,
+  generateLessonPdfBuffer,
+  sanitizePdfFilename,
+  slicePdfToPreviewPages,
+} from '../services/pdf.ts';
 import { createId, createUniqueUserCode, todayDateKey } from '../utils/crypto.ts';
 
 export const contentRouter = Router();
+
+function isAdminRole(user?: User): boolean {
+  return Boolean(user && (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN'));
+}
+
+function hasActivePremiumAccess(user?: User): boolean {
+  if (!user) return false;
+  if (isAdminRole(user)) return true;
+  const profile = getOrCreateProfile(user.id);
+  if (!profile.isPremium) return false;
+  if (profile.premiumUntil && new Date(profile.premiumUntil).getTime() <= Date.now()) {
+    return false;
+  }
+  return true;
+}
+
+function isCoursePaid(course: Course): boolean {
+  return course.isPremium || course.priceUzs > 0;
+}
+
+function hasCourseAccess(db: DatabaseSchema, user: User | undefined, course: Course): boolean {
+  if (!isCoursePaid(course)) return true;
+  if (!user) return false;
+  if (isAdminRole(user) || course.instructorId === user.id) return true;
+  if (course.isPremium && hasActivePremiumAccess(user)) return true;
+  return db.orders.some(
+    (o) =>
+      o.userId === user.id &&
+      o.itemType === 'course' &&
+      o.itemId === course.id &&
+      o.status === 'verified'
+  );
+}
+
+function sanitizeLessonForViewer(lesson: Lesson, courseHasAccess: boolean) {
+  const isLocked = !lesson.isFreePreview && !courseHasAccess;
+  if (isLocked) {
+    return {
+      ...lesson,
+      content: '',
+      videoUrl: undefined,
+      pdfUrl: undefined,
+      isLocked: true,
+    };
+  }
+  return { ...lesson, isLocked: false };
+}
 
 function normalizeVideoEmbedUrl(raw?: string): string | undefined {
   if (!raw || !raw.trim()) return undefined;
@@ -72,18 +129,40 @@ contentRouter.get('/search', optionalAuth, (req, res) => {
     res.json({ courses: [], books: [], lessons: [], videos: [], mentors: [], competitions: [] });
     return;
   }
+  const viewerPremium = hasActivePremiumAccess(req.user);
+  const courseById = new Map(db.courses.map((c) => [c.id, c]));
   const courses = db.courses
     .filter((c) => c.isPublished && `${c.titleUz} ${c.titleEn} ${c.titleRu} ${c.descriptionUz} ${c.instructorName}`.toLowerCase().includes(q))
     .slice(0, 8);
   const books = db.books
     .filter((b) => `${b.titleUz} ${b.titleEn} ${b.author} ${b.categorySlug}`.toLowerCase().includes(q))
-    .slice(0, 8);
+    .slice(0, 8)
+    .map((b) => {
+      const isLocked = b.isPremium && !viewerPremium;
+      return isLocked
+        ? { ...b, sampleContent: [], pdfDataUrl: undefined, allowDownload: false, isLocked: true }
+        : { ...b, isLocked: false };
+    });
   const lessons = db.lessons
-    .filter((l) => `${l.titleUz} ${l.titleEn} ${l.content}`.toLowerCase().includes(q))
-    .slice(0, 8);
+    .filter((l) => {
+      const parent = courseById.get(l.courseId);
+      if (!parent || !parent.isPublished) return false;
+      const canView = l.isFreePreview || hasCourseAccess(db, req.user, parent);
+      const haystack = canView ? `${l.titleUz} ${l.titleEn} ${l.content}` : `${l.titleUz} ${l.titleEn}`;
+      return haystack.toLowerCase().includes(q);
+    })
+    .slice(0, 8)
+    .map((l) => {
+      const parent = courseById.get(l.courseId)!;
+      return sanitizeLessonForViewer(l, hasCourseAccess(db, req.user, parent));
+    });
   const videos = db.videos
     .filter((v) => `${v.titleUz} ${v.titleEn} ${v.subject} ${v.teacherName}`.toLowerCase().includes(q))
-    .slice(0, 8);
+    .slice(0, 8)
+    .map((v) => {
+      const isLocked = v.isPremium && !viewerPremium;
+      return isLocked ? { ...v, embedUrl: '', isLocked: true } : { ...v, isLocked: false };
+    });
   const mentors = db.mentorProfiles
     .filter((m) => `${m.fullName} ${m.title} ${m.subjects.join(' ')} ${m.mentorCode}`.toLowerCase().includes(q))
     .slice(0, 8);
@@ -162,9 +241,7 @@ contentRouter.get('/dashboard', requireAuth, (req, res) => {
     dailyXp.push({ day: key.slice(5), xp });
   }
 
-  const aiLimit = profile.isPremium
-    ? db.platformSettings.premiumDailyAiLimit
-    : db.platformSettings.freeDailyAiLimit;
+  const aiLimit = getEffectiveAiLimit(user.id);
 
   res.json({
     profile,
@@ -255,19 +332,25 @@ contentRouter.get('/courses/:id', optionalAuth, (req, res) => {
     res.status(404).json({ error: 'Course not found' });
     return;
   }
+  if (!course.isPublished && !isAdminRole(req.user) && course.instructorId !== req.user?.id) {
+    res.status(404).json({ error: 'Course not found' });
+    return;
+  }
+  const hasAccess = hasCourseAccess(db, req.user, course);
   const modules = db.courseModules
     .filter((m) => m.courseId === course.id)
     .sort((a, b) => a.orderIndex - b.orderIndex);
   const lessons = db.lessons
     .filter((l) => l.courseId === course.id)
-    .sort((a, b) => a.orderIndex - b.orderIndex);
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+    .map((l) => sanitizeLessonForViewer(l, hasAccess));
   const reviews = db.reviews
     .filter((r) => r.courseId === course.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const enrollment = req.user
     ? db.enrollments.find((e) => e.courseId === course.id && e.userId === req.user!.id) || null
     : null;
-  res.json({ course, modules, lessons, reviews, enrollment });
+  res.json({ course, modules, lessons, reviews, enrollment, hasAccess });
 });
 
 const createCourseSchema = z.object({
@@ -439,19 +522,9 @@ contentRouter.post('/courses/:id/enroll', requireAuth, async (req, res) => {
     res.json({ enrollment: existing });
     return;
   }
-  const profile = getOrCreateProfile(req.user!.id);
-  if (course.isPremium && !profile.isPremium && course.priceUzs > 0) {
-    const hasVerifiedOrder = db.orders.some(
-      (o) =>
-        o.userId === req.user!.id &&
-        o.itemType === 'course' &&
-        o.itemId === course.id &&
-        o.status === 'verified'
-    );
-    if (!hasVerifiedOrder && req.user!.role !== 'ADMIN' && req.user!.role !== 'SUPER_ADMIN') {
-      res.status(402).json({ error: 'This is a paid course. Create an order in Marketplace first.' });
-      return;
-    }
+  if (!hasCourseAccess(db, req.user!, course)) {
+    res.status(402).json({ error: "Bu pullik kurs. Avval Marketplace bo‘limidan to‘lov yuboring va admin tasdiqlashini kuting." });
+    return;
   }
   const enrollment = {
     id: createId('enr'),
@@ -502,10 +575,19 @@ contentRouter.post('/courses/:courseId/lessons/:lessonId/complete', requireAuth,
     res.status(404).json({ error: 'Lesson not found' });
     return;
   }
+  const canAccess = hasCourseAccess(db, req.user!, course);
+  if (isCoursePaid(course) && !lesson.isFreePreview && !canAccess) {
+    res.status(402).json({ error: "Bu darsni tugatish uchun avval kurs uchun to‘lov qiling." });
+    return;
+  }
   let enrollment = db.enrollments.find(
     (e) => e.courseId === course.id && e.userId === req.user!.id
   );
   if (!enrollment) {
+    if (isCoursePaid(course) && !canAccess) {
+      res.status(402).json({ error: "Kursga yozilish uchun to‘lov tasdiqlanishi kerak." });
+      return;
+    }
     enrollment = {
       id: createId('enr'),
       userId: req.user!.id,
@@ -528,6 +610,10 @@ contentRouter.post('/courses/:courseId/lessons/:lessonId/complete', requireAuth,
     profile.completedMinutesToday += lesson.durationMinutes;
 
     if (enrollment.progressPercent === 100 && !enrollment.completedAt) {
+      if (isCoursePaid(course) && !canAccess) {
+        res.status(402).json({ error: "Sertifikat olish uchun avval kurs uchun to‘lov tasdiqlanishi kerak." });
+        return;
+      }
       enrollment.completedAt = new Date().toISOString();
       const cert = {
         id: createId('cert'),
@@ -546,6 +632,73 @@ contentRouter.post('/courses/:courseId/lessons/:lessonId/complete', requireAuth,
   }
   await saveDb();
   res.json({ enrollment });
+});
+
+contentRouter.get('/courses/:courseId/lessons/:lessonId/pdf', optionalAuth, async (req, res) => {
+  try {
+    const db = getDb();
+    const course = db.courses.find((c) => c.id === req.params.courseId || c.slug === req.params.courseId);
+    if (!course) {
+      res.status(404).json({ error: 'Kurs topilmadi.' });
+      return;
+    }
+    if (!course.isPublished && !isAdminRole(req.user) && course.instructorId !== req.user?.id) {
+      res.status(404).json({ error: 'Kurs topilmadi.' });
+      return;
+    }
+    const lesson = db.lessons.find((l) => l.id === req.params.lessonId && l.courseId === course.id);
+    if (!lesson) {
+      res.status(404).json({ error: 'Dars topilmadi.' });
+      return;
+    }
+    const canAccess = lesson.isFreePreview || hasCourseAccess(db, req.user, course);
+    if (!canAccess) {
+      res.status(402).json({ error: 'Bu pullik dars PDF fayli. Ochish uchun kursga obuna bo‘ling.' });
+      return;
+    }
+    const mod = db.courseModules.find((m) => m.id === lesson.moduleId);
+    const buffer = await generateLessonPdfBuffer({
+      course,
+      moduleTitle: mod?.titleUz || '1-modul',
+      lesson,
+    });
+    const filename = sanitizePdfFilename(`${course.slug}_${lesson.orderIndex}_${lesson.titleUz}`, 'dars');
+    const isDownload = req.query.download === '1';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    console.error('Lesson PDF error:', err);
+    res.status(500).json({ error: 'Dars PDF faylini yaratishda xatolik yuz berdi.' });
+  }
+});
+
+contentRouter.get('/certificates/:id/pdf', requireAuth, async (req, res) => {
+  try {
+    const db = getDb();
+    const cert = db.certificates.find((c) => c.id === req.params.id || c.code === req.params.id);
+    if (!cert) {
+      res.status(404).json({ error: 'Sertifikat topilmadi.' });
+      return;
+    }
+    if (cert.userId !== req.user!.id && !isAdminRole(req.user)) {
+      res.status(403).json({ error: 'Bu sertifikatga kirish huquqingiz yo‘q.' });
+      return;
+    }
+    const buffer = await generateCertificatePdfBuffer({ cert });
+    const filename = sanitizePdfFilename(`EduCore_Sertifikat_${cert.code}`, 'sertifikat');
+    const isDownload = req.query.download === '1';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    console.error('Certificate PDF error:', err);
+    res.status(500).json({ error: 'Sertifikat PDF yaratishda xatolik yuz berdi.' });
+  }
 });
 
 contentRouter.post('/courses/:id/reviews', requireAuth, async (req, res) => {
@@ -651,6 +804,10 @@ contentRouter.post('/quizzes/:id/submit', requireAuth, async (req, res) => {
     res.status(404).json({ error: 'Quiz not found' });
     return;
   }
+  if (quiz.isPremium && !hasActivePremiumAccess(req.user)) {
+    res.status(402).json({ error: 'Bu Premium test. Davom etish uchun obunani faollashtiring.' });
+    return;
+  }
   const answersMap = (req.body?.answers || {}) as Record<string, string>;
   const durationSeconds = Math.max(1, Math.min(7200, Number(req.body?.durationSeconds) || 30));
 
@@ -707,6 +864,8 @@ contentRouter.post('/quizzes/:id/submit', requireAuth, async (req, res) => {
   res.json({ attempt, breakdown: gradedAnswers, xp: xpResult });
 });
 
+const FREE_PDF_PREVIEW_PAGES = 10;
+
 // --- PDF Books Library ---
 contentRouter.get('/books', optionalAuth, (req, res) => {
   const db = getDb();
@@ -715,14 +874,128 @@ contentRouter.get('/books', optionalAuth, (req, res) => {
   let list = db.books;
   if (category && category !== 'all') list = list.filter((b) => b.categorySlug === category);
   if (q) list = list.filter((b) => `${b.titleUz} ${b.titleEn} ${b.author} ${b.description}`.toLowerCase().includes(q));
+  const viewerPremium = hasActivePremiumAccess(req.user);
+  const viewerAdmin = isAdminRole(req.user);
   const progress = req.user ? db.bookProgress.filter((p) => p.userId === req.user!.id) : [];
   res.json({
-    books: list.map((b) => ({
-      ...b,
-      progress: progress.find((p) => p.bookId === b.id) || null,
-    })),
+    books: list.map((b) => {
+      const isLocked = b.isPremium && !viewerPremium;
+      const isPreviewLocked = !viewerPremium && b.pages > FREE_PDF_PREVIEW_PAGES;
+      const { pdfDataUrl, pdfFilePath, ...rest } = b;
+      return {
+        ...rest,
+        sampleContent: viewerPremium ? b.sampleContent : b.sampleContent.slice(0, 1),
+        hasUploadedPdf: Boolean((pdfDataUrl && pdfDataUrl.startsWith('data:application/pdf;base64,')) || pdfFilePath),
+        allowDownload: viewerPremium ? (b.allowDownload || viewerAdmin) : false,
+        chapterCount: b.sampleContent.length,
+        previewPages: FREE_PDF_PREVIEW_PAGES,
+        isPreviewLocked,
+        isLocked,
+        progress: progress.find((p) => p.bookId === b.id) || null,
+      };
+    }),
     categories: db.categories.filter((c) => c.kind === 'book'),
   });
+});
+
+contentRouter.get('/books/:id/pdf', optionalAuth, async (req, res) => {
+  try {
+    const db = getDb();
+    const book = db.books.find((b) => b.id === req.params.id);
+    if (!book) {
+      res.status(404).json({ error: 'Kitob topilmadi.' });
+      return;
+    }
+    const hasPremium = hasActivePremiumAccess(req.user);
+    const isDownload = req.query.download === '1';
+
+    if (isDownload && !hasPremium) {
+      res.status(402).json({ error: 'To‘liq PDF kitobni yuklab olish uchun EduCore Plus / Pro tarifiga o‘ting. Bepul tarifda faqat dastlabki 10 bet o‘qiladi.' });
+      return;
+    }
+    if (isDownload && !book.allowDownload && !isAdminRole(req.user)) {
+      res.status(403).json({ error: 'Ushbu kitobni yuklab olish cheklangan.' });
+      return;
+    }
+
+    const filename = sanitizePdfFilename(`${book.titleUz}_${book.author}`, 'kitob');
+    const shouldSlicePreview = !hasPremium;
+
+    if (book.pdfFilePath && typeof book.pdfFilePath === 'string') {
+      const allowedDir = path.resolve(process.cwd(), 'public', 'assets', 'aistudio');
+      const rel = book.pdfFilePath.replace(/^\/+/, '');
+      const resolved = path.resolve(process.cwd(), 'public', rel);
+      if (
+        resolved.startsWith(allowedDir + path.sep) &&
+        resolved.toLowerCase().endsWith('.pdf') &&
+        fs.existsSync(resolved)
+      ) {
+        const stat = fs.statSync(resolved);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`);
+        if (shouldSlicePreview) {
+          const raw = fs.readFileSync(resolved);
+          const sliced = await slicePdfToPreviewPages(
+            raw,
+            FREE_PDF_PREVIEW_PAGES,
+            `${book.id}:${stat.mtimeMs}:${FREE_PDF_PREVIEW_PAGES}`
+          );
+          res.setHeader('X-EduCore-Preview', sliced.truncated ? '1' : '0');
+          res.setHeader('X-EduCore-Preview-Pages', String(sliced.previewPages));
+          res.setHeader('X-EduCore-Total-Pages', String(sliced.totalPages));
+          res.setHeader('Content-Length', String(sliced.buffer.length));
+          res.send(sliced.buffer);
+          return;
+        }
+        res.setHeader('X-EduCore-Preview', '0');
+        res.setHeader('X-EduCore-Total-Pages', String(book.pages));
+        res.setHeader('Content-Length', String(stat.size));
+        fs.createReadStream(resolved).pipe(res);
+        return;
+      }
+    }
+
+    let buffer: Buffer | null = null;
+    if (book.pdfDataUrl && book.pdfDataUrl.startsWith('data:application/pdf;base64,')) {
+      const b64 = book.pdfDataUrl.slice('data:application/pdf;base64,'.length);
+      const decoded = Buffer.from(b64, 'base64');
+      if (decoded.length > 5 && decoded.subarray(0, 5).toString('ascii') === '%PDF-') {
+        buffer = decoded;
+      }
+    }
+    if (!buffer) {
+      buffer = await generateBookPdfBuffer({ book });
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${filename}"`);
+
+    if (shouldSlicePreview) {
+      const sliced = await slicePdfToPreviewPages(
+        buffer,
+        FREE_PDF_PREVIEW_PAGES,
+        `${book.id}:dyn:${buffer.length}:${FREE_PDF_PREVIEW_PAGES}`
+      );
+      res.setHeader('X-EduCore-Preview', sliced.truncated ? '1' : '0');
+      res.setHeader('X-EduCore-Preview-Pages', String(sliced.previewPages));
+      res.setHeader('X-EduCore-Total-Pages', String(sliced.totalPages));
+      res.setHeader('Content-Length', String(sliced.buffer.length));
+      res.send(sliced.buffer);
+      return;
+    }
+
+    res.setHeader('X-EduCore-Preview', '0');
+    res.setHeader('X-EduCore-Total-Pages', String(book.pages));
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  } catch (err) {
+    console.error('Book PDF error:', err);
+    res.status(500).json({ error: 'Kitob PDF faylini yaratishda xatolik yuz berdi.' });
+  }
 });
 
 contentRouter.post('/books/:id/progress', requireAuth, async (req, res) => {
@@ -732,6 +1005,7 @@ contentRouter.post('/books/:id/progress', requireAuth, async (req, res) => {
     res.status(404).json({ error: 'Book not found' });
     return;
   }
+  const hasPremium = hasActivePremiumAccess(req.user);
   let prog = db.bookProgress.find((p) => p.bookId === book.id && p.userId === req.user!.id);
   if (!prog) {
     prog = {
@@ -745,7 +1019,8 @@ contentRouter.post('/books/:id/progress', requireAuth, async (req, res) => {
     db.bookProgress.push(prog);
   }
   if (typeof req.body?.currentPage === 'number') {
-    prog.currentPage = Math.max(1, Math.min(book.pages, Math.round(req.body.currentPage)));
+    const maxAllowed = hasPremium ? book.pages : Math.min(FREE_PDF_PREVIEW_PAGES, book.pages);
+    prog.currentPage = Math.max(1, Math.min(maxAllowed, Math.round(req.body.currentPage)));
   }
   if (typeof req.body?.bookmarked === 'boolean') prog.bookmarked = req.body.bookmarked;
   prog.lastOpenedAt = new Date().toISOString();
@@ -761,8 +1036,30 @@ contentRouter.post('/books', requireAuth, requireRoles('TEACHER', 'COURSE_CREATO
     return;
   }
   const rawContent = String(req.body?.sampleContent || '').trim();
+  const rawPdfDataUrl = typeof req.body?.pdfDataUrl === 'string' ? req.body.pdfDataUrl.trim() : '';
+  let validPdfDataUrl: string | undefined;
+  if (rawPdfDataUrl) {
+    const prefix = 'data:application/pdf;base64,';
+    if (!rawPdfDataUrl.startsWith(prefix)) {
+      res.status(400).json({ error: 'Faqat haqiqiy PDF (.pdf) fayl yuklash mumkin.' });
+      return;
+    }
+    const decoded = Buffer.from(rawPdfDataUrl.slice(prefix.length), 'base64');
+    if (decoded.length > 5_242_880) {
+      res.status(400).json({ error: 'PDF fayl hajmi 5 MB dan oshmasligi kerak.' });
+      return;
+    }
+    if (decoded.length < 5 || decoded.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      res.status(400).json({ error: 'Yuklangan fayl haqiqiy PDF formatida emas.' });
+      return;
+    }
+    validPdfDataUrl = rawPdfDataUrl;
+  }
+
   const chapters = rawContent
     ? rawContent.split(/\n-{3,}\n/).map((s) => s.trim()).filter(Boolean)
+    : validPdfDataUrl
+    ? [`# ${titleUz}\n\nUshbu kitob haqiqiy PDF formatida yuklangan. O‘qish yoki yuklab olish uchun "PDF ko‘rish" tugmasini bosing.`]
     : ['Kitob matni yuklandi.'];
   const coverOptions = [
     'from-indigo-700 via-indigo-900 to-slate-900',
@@ -783,6 +1080,7 @@ contentRouter.post('/books', requireAuth, requireRoles('TEACHER', 'COURSE_CREATO
     grade: String(req.body?.grade || '9–11 sinf').slice(0, 40),
     language: (['uz', 'en', 'ru'].includes(req.body?.language) ? req.body.language : 'uz') as 'uz' | 'en' | 'ru',
     coverTone: coverOptions[Math.floor(Math.random() * coverOptions.length)],
+    ...(validPdfDataUrl ? { pdfDataUrl: validPdfDataUrl } : {}),
     sampleContent: chapters,
     allowDownload: Boolean(req.body?.allowDownload ?? true),
     isPremium: Boolean(req.body?.isPremium ?? false),
@@ -791,7 +1089,8 @@ contentRouter.post('/books', requireAuth, requireRoles('TEACHER', 'COURSE_CREATO
   };
   getDb().books.unshift(book);
   await saveDb();
-  res.status(201).json({ book });
+  const { pdfDataUrl: _omit, ...safeBook } = book;
+  res.status(201).json({ book: { ...safeBook, hasUploadedPdf: Boolean(validPdfDataUrl) } });
 });
 
 contentRouter.delete('/books/:id', requireAuth, requireRoles('TEACHER', 'COURSE_CREATOR', 'ADMIN', 'SUPER_ADMIN'), async (req, res) => {
@@ -815,12 +1114,18 @@ contentRouter.delete('/books/:id', requireAuth, requireRoles('TEACHER', 'COURSE_
 // --- Video Lessons ---
 contentRouter.get('/videos', optionalAuth, (req, res) => {
   const db = getDb();
+  const viewerPremium = hasActivePremiumAccess(req.user);
   const progress = req.user ? db.videoProgress.filter((p) => p.userId === req.user!.id) : [];
   res.json({
-    videos: db.videos.map((v) => ({
-      ...v,
-      progress: progress.find((p) => p.videoId === v.id) || null,
-    })),
+    videos: db.videos.map((v) => {
+      const isLocked = v.isPremium && !viewerPremium;
+      return {
+        ...v,
+        embedUrl: isLocked ? '' : v.embedUrl,
+        isLocked,
+        progress: progress.find((p) => p.videoId === v.id) || null,
+      };
+    }),
   });
 });
 
@@ -829,6 +1134,10 @@ contentRouter.post('/videos/:id/progress', requireAuth, async (req, res) => {
   const video = db.videos.find((v) => v.id === req.params.id);
   if (!video) {
     res.status(404).json({ error: 'Video not found' });
+    return;
+  }
+  if (video.isPremium && !hasActivePremiumAccess(req.user)) {
+    res.status(402).json({ error: 'Bu Premium video dars. Ko‘rish uchun EduCore Plus / Pro obunasini faollashtiring.' });
     return;
   }
   let prog = db.videoProgress.find((p) => p.videoId === video.id && p.userId === req.user!.id);
@@ -883,6 +1192,7 @@ contentRouter.post('/videos', requireAuth, requireRoles('TEACHER', 'COURSE_CREAT
     embedUrl: normalizedUrl,
     description: String(req.body?.description || '').slice(0, 800),
     isPremium: Boolean(req.body?.isPremium ?? false),
+    uploadedBy: req.user!.id,
     views: 0,
     createdAt: new Date().toISOString(),
   };
@@ -898,8 +1208,12 @@ contentRouter.delete('/videos/:id', requireAuth, requireRoles('TEACHER', 'COURSE
     res.status(404).json({ error: 'Video not found' });
     return;
   }
-  const isAdmin = req.user!.role === 'ADMIN' || req.user!.role === 'SUPER_ADMIN';
-  if (!isAdmin && db.videos[idx].teacherName !== req.user!.fullName) {
+  const targetVideo = db.videos[idx];
+  const isAdmin = isAdminRole(req.user);
+  const isOwner = targetVideo.uploadedBy
+    ? targetVideo.uploadedBy === req.user!.id
+    : targetVideo.teacherName === req.user!.fullName;
+  if (!isAdmin && !isOwner) {
     res.status(403).json({ error: 'Bu videoni o‘chirish huquqingiz yo‘q.' });
     return;
   }

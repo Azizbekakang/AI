@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Award, Check, Copy, CreditCard, Paperclip, X } from 'lucide-react';
+import { Award, Check, Copy, CreditCard, Download, FileText, Paperclip, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { ensureUserRecordInFirestore } from '../lib/firestoreSync';
 import { getT } from '../lib/i18n';
 import { formatDateShort, formatUzs, pickLocalized } from '../lib/utils';
 import type { AuthUser, CourseItem, Language, SubscriptionPlan, UserProfile } from '../types';
 import { Button, Card, Input, Modal, PageHeader, Select, Textarea } from '../components/ui/Primitives';
+import { downloadPdfFromApi, PdfViewerModal } from '../components/ui/PdfViewerModal';
 
 interface PaymentCardInfo {
   enabled: boolean;
@@ -569,6 +571,7 @@ export function ProfilePage({
   const [language, setLanguage] = useState<Language>(profile.language);
   const [saving, setSaving] = useState(false);
   const [certs, setCerts] = useState<Array<{ id: string; code: string; title: string; issuedAt: string }>>([]);
+  const [certPdf, setCertPdf] = useState<{ title: string; path: string } | null>(null);
 
   useEffect(() => {
     apiFetch<{ certificates: typeof certs }>('/api/gamification')
@@ -593,6 +596,7 @@ export function ProfilePage({
         }),
       });
       onUpdated(res.user, res.profile);
+      void ensureUserRecordInFirestore(res.user, res.profile).catch(() => {});
       onToast('Profil muvaffaqiyatli yangilandi', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Xatolik', 'error');
@@ -697,9 +701,34 @@ export function ProfilePage({
             ) : (
               <div className="space-y-2.5 text-xs">
                 {certs.map((c) => (
-                  <div key={c.id} className="border-b border-slate-100 dark:border-slate-800 pb-2 last:border-0">
-                    <p className="font-semibold text-slate-900 dark:text-white">{c.title}</p>
-                    <p className="text-slate-500 font-mono">{c.code} · {formatDateShort(c.issuedAt)}</p>
+                  <div key={c.id} className="border-b border-slate-100 dark:border-slate-800 pb-2.5 last:border-0 space-y-1.5">
+                    <div>
+                      <p className="font-semibold text-slate-900 dark:text-white">{c.title}</p>
+                      <p className="text-slate-500 font-mono">{c.code} · {formatDateShort(c.issuedAt)}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCertPdf({ title: `Sertifikat — ${c.title}`, path: `/api/certificates/${c.id}/pdf` })}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                      >
+                        <FileText className="h-3 w-3" /> Ko‘rish
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await downloadPdfFromApi(
+                            `/api/certificates/${c.id}/pdf`,
+                            `EduCore_Sertifikat_${c.code}.pdf`,
+                            (msg) => onToast(msg, 'error')
+                          );
+                          if (ok) onToast('Sertifikat PDF yuklab olindi', 'success');
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+                      >
+                        <Download className="h-3 w-3" /> PDF yuklash
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -707,6 +736,14 @@ export function ProfilePage({
           </Card>
         </div>
       </div>
+
+      <PdfViewerModal
+        open={Boolean(certPdf)}
+        title={certPdf?.title || ''}
+        pdfPath={certPdf?.path || null}
+        onClose={() => setCertPdf(null)}
+        onToast={onToast}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Check, Moon, Sun } from 'lucide-react';
+import { ArrowRight, Check } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { getT } from '../lib/i18n';
 import { formatUzs, pickLocalized } from '../lib/utils';
@@ -8,8 +8,6 @@ import { Button, Card, SmartImage } from '../components/ui/Primitives';
 
 interface LandingProps {
   lang: Language;
-  dark: boolean;
-  onToggleDark: () => void;
   onChangeLang: (lang: Language) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onBrowseCourses: () => void;
@@ -17,8 +15,6 @@ interface LandingProps {
 
 export function LandingPage({
   lang,
-  dark,
-  onToggleDark,
   onChangeLang,
   onOpenAuth,
   onBrowseCourses,
@@ -43,7 +39,7 @@ export function LandingPage({
   }, []);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen bg-slate-950 text-slate-100">
       {/* Strict 3-zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-6 py-4">
@@ -70,7 +66,7 @@ export function LandingPage({
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <Button size="sm" onClick={() => onOpenAuth('login')}>
               {t.landing.signIn}
             </Button>
@@ -125,14 +121,6 @@ export function LandingPage({
                   </button>
                 ))}
               </div>
-              <button
-                type="button"
-                onClick={onToggleDark}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors whitespace-nowrap"
-              >
-                {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-                {dark ? 'Light' : 'Dark'}
-              </button>
             </div>
           </div>
 

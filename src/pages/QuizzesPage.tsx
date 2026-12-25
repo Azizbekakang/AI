@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Clock, Plus, XCircle } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { saveQuizAttemptSnapshot } from '../lib/firestoreSync';
 import { getT } from '../lib/i18n';
 import { formatDateShort } from '../lib/utils';
 import type { AuthUser, Language, QuizSummary } from '../types';
 import { Button, Card, EmptyState, Input, Modal, PageHeader, Select } from '../components/ui/Primitives';
 
 interface AttemptResult {
-  attempt: { scorePercent: number; earnedPoints: number; totalPoints: number; xpAwarded: number };
+  attempt: { id?: string; scorePercent: number; earnedPoints: number; totalPoints: number; xpAwarded: number };
   breakdown: Array<{
     questionId: string;
     prompt: string;
@@ -112,6 +113,15 @@ export function QuizzesPage({
         body: JSON.stringify({ answers, durationSeconds }),
       });
       setResult(res);
+      void saveQuizAttemptSnapshot(res.attempt.id || `att_${Date.now()}`, {
+        quizId: activeQuiz.id,
+        quizTitle: activeQuiz.title,
+        subject: activeQuiz.subject,
+        scorePercent: res.attempt.scorePercent,
+        earnedPoints: res.attempt.earnedPoints,
+        totalPoints: res.attempt.totalPoints,
+        durationSeconds,
+      }).catch(() => {});
       onToast(`Natija: ${res.attempt.scorePercent}% (+${res.attempt.xpAwarded} XP)`, 'success');
       loadQuizzes();
     } catch (err) {

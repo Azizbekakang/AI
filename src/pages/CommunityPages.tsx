@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Award, CheckCircle2, Send, Trophy } from 'lucide-react';
 import { apiFetch, getAccessToken } from '../api/client';
 import { getT } from '../lib/i18n';
-import { formatDateShort, pickLocalized } from '../lib/utils';
+import { pickLocalized } from '../lib/utils';
 import type { AuthUser, Language } from '../types';
+import { CompetitionsSection } from '../components/competitions/CompetitionsSection';
 import { Button, Card, EmptyState, Input, Modal, PageHeader, Textarea } from '../components/ui/Primitives';
 
 interface MentorProfile {
@@ -288,25 +289,6 @@ export function MentorsPage({
   );
 }
 
-interface CompItem {
-  id: string;
-  titleUz: string;
-  titleEn: string;
-  titleRu: string;
-  categorySlug: string;
-  description: string;
-  rules: string;
-  prizeText: string;
-  difficulty: string;
-  startsAt: string;
-  endsAt: string;
-  registeredCount: number;
-  maxParticipants: number;
-  status: string;
-  sampleProblem: string;
-  myRegistration: { submissionText: string; score: number | null; submittedAt: string | null } | null;
-}
-
 export function CompetitionsPage({
   user,
   lang,
@@ -318,112 +300,13 @@ export function CompetitionsPage({
   onRequireAuth: () => void;
   onToast: (msg: string, tone?: 'info' | 'success' | 'error') => void;
 }) {
-  const t = getT(lang);
-  const [list, setList] = useState<CompItem[]>([]);
-  const [active, setActive] = useState<CompItem | null>(null);
-  const [submission, setSubmission] = useState('');
-
-  async function load() {
-    try {
-      const res = await apiFetch<{ competitions: CompItem[] }>('/api/competitions');
-      setList(res.competitions || []);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Yuklanmadi', 'error');
-    }
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
-
-  async function register(comp: CompItem) {
-    if (!user) {
-      onRequireAuth();
-      return;
-    }
-    try {
-      await apiFetch(`/api/competitions/${comp.id}/register`, { method: 'POST' });
-      onToast('Olimpiadaga ro‘yxatdan o‘tdingiz (+30 XP)!', 'success');
-      load();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Xatolik', 'error');
-    }
-  }
-
-  async function submitSolution(e: React.FormEvent) {
-    e.preventDefault();
-    if (!active || !user) return;
-    try {
-      await apiFetch(`/api/competitions/${active.id}/submit`, {
-        method: 'POST',
-        body: JSON.stringify({ submissionText: submission }),
-      });
-      setActive(null);
-      setSubmission('');
-      onToast('Yechim qabul qilindi (+50 XP)!', 'success');
-      load();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Xatolik', 'error');
-    }
-  }
-
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title={t.nav.competitions}
-        subtitle="Matematika, Dasturlash, AI/ML va tabiiy fanlar bo‘yicha ochiq olimpiadalar"
-      />
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {list.map((c) => (
-          <Card key={c.id} className="p-6 flex flex-col justify-between">
-            <div>
-              <p className="text-xs text-slate-500">
-                {c.categorySlug} · {c.difficulty} ·{' '}
-                {c.status === 'active' || c.status === 'open'
-                  ? 'Ochiq'
-                  : c.status === 'upcoming'
-                  ? 'Yaqinda'
-                  : 'Yakunlangan'}
-              </p>
-              <h3 className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
-                {pickLocalized(lang, c, 'title')}
-              </h3>
-              <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{c.description}</p>
-              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                <p><strong>Mukofot:</strong> {c.prizeText}</p>
-                <p className="tabular-nums">Ishtirokchilar: {c.registeredCount} / {c.maxParticipants}</p>
-                <p className="tabular-nums">Tugash sanasi: {formatDateShort(c.endsAt)}</p>
-              </div>
-            </div>
-            <div className="mt-5 flex gap-2">
-              {c.myRegistration ? (
-                <Button size="sm" className="flex-1" variant="outline" onClick={() => { setActive(c); setSubmission(c.myRegistration?.submissionText || ''); }}>
-                  Yechim yuborish
-                </Button>
-              ) : (
-                <Button size="sm" className="flex-1" onClick={() => register(c)}>
-                  Qatnashish
-                </Button>
-              )}
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <Modal open={Boolean(active)} title={active ? pickLocalized(lang, active, 'title') : ''} onClose={() => setActive(null)} maxWidth="max-w-xl">
-        {active && (
-          <form onSubmit={submitSolution} className="space-y-4">
-            <div className="rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 text-sm">
-              <p className="text-xs font-semibold text-slate-500 mb-1">Namuna masala</p>
-              <p className="text-slate-800 dark:text-slate-200">{active.sampleProblem}</p>
-            </div>
-            <Textarea required rows={5} value={submission} onChange={(e) => setSubmission(e.target.value)} placeholder="Asoslangan yechimingizni bu yerga yozing..." />
-            <Button type="submit" className="w-full">{t.common.submit}</Button>
-          </form>
-        )}
-      </Modal>
-    </div>
+    <CompetitionsSection
+      user={user}
+      lang={lang}
+      onRequireAuth={onRequireAuth}
+      onToast={onToast}
+    />
   );
 }
 

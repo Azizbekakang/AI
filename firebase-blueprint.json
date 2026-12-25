@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "UserRecord": {
+      "title": "UserRecord",
+      "description": "Owner-isolated EduCore-AI user profile and learning metadata stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "uniqueCode": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "grade": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "school": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "language": { "type": "string", "enum": ["uz", "en", "ru"] },
+        "role": { "type": "string", "enum": ["STUDENT", "MENTOR", "TEACHER", "COURSE_CREATOR", "MODERATOR", "ADMIN", "SUPER_ADMIN"] },
+        "isPremium": { "type": "boolean" },
+        "xp": { "type": "number" },
+        "level": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "longestStreak": { "type": "number" },
+        "dailyGoalMinutes": { "type": "number" },
+        "showInLeaderboard": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "uniqueCode", "grade", "school", "bio", "language", "role", "isPremium", "xp", "level", "streakDays", "longestStreak", "dailyGoalMinutes", "showInLeaderboard", "createdAt", "updatedAt"]
+    },
+    "EnrollmentRecord": {
+      "title": "EnrollmentRecord",
+      "description": "User-scoped course progress and bookmark snapshot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "progressPercent": { "type": "number" },
+        "completedLessonIds": { "type": "array" },
+        "bookmarked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "courseId", "progressPercent", "completedLessonIds", "bookmarked", "updatedAt"]
+    },
+    "AIConversationRecord": {
+      "title": "AIConversationRecord",
+      "description": "User-scoped EduCore AI Ustoz conversation metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["socratic", "quick", "detailed", "exam_prep", "math_solver", "code_tutor", "essay_review", "vocab_trainer", "mentor", "summarizer"] },
+        "language": { "type": "string", "enum": ["uz", "en", "ru"] },
+        "grade": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "explanationDepth": { "type": "string", "enum": ["concise", "balanced", "deep"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "subject", "mode", "language", "grade", "explanationDepth", "createdAt", "updatedAt"]
+    },
+    "AIMessageRecord": {
+      "title": "AIMessageRecord",
+      "description": "Message belonging to an owner-isolated AI tutor conversation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "conversationId", "role", "content", "createdAt"]
+    },
+    "QuizAttemptRecord": {
+      "title": "QuizAttemptRecord",
+      "description": "User-scoped immutable quiz attempt history snapshot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quizId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quizTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "scorePercent": { "type": "number" },
+        "earnedPoints": { "type": "number" },
+        "totalPoints": { "type": "number" },
+        "durationSeconds": { "type": "number" },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "quizId", "quizTitle", "subject", "scorePercent", "earnedPoints", "totalPoints", "durationSeconds", "submittedAt"]
+    },
+    "BookProgressRecord": {
+      "title": "BookProgressRecord",
+      "description": "User-scoped reading progress and bookmark for digital library books.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bookId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentPage": { "type": "number" },
+        "bookmarked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "bookId", "currentPage", "bookmarked", "updatedAt"]
+    },
+    "VideoProgressRecord": {
+      "title": "VideoProgressRecord",
+      "description": "User-scoped video watch progress snapshot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "watchedSeconds": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "videoId", "watchedSeconds", "completed", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted admin allowlist document managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 160 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Public read-only catalog metadata (no locked lesson or premium book body).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "kind": { "type": "string", "enum": ["course", "book", "video", "competition"] },
+        "categorySlug": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isPremium": { "type": "boolean" },
+        "priceUzs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "kind", "categorySlug", "isPremium", "priceUzs", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserRecord" },
+      "description": "Private user profile and learning metadata; readable and editable only by owner or admin."
+    },
+    "/users/{userId}/enrollments/{courseId}": {
+      "schema": { "$ref": "#/entities/EnrollmentRecord" },
+      "description": "Owner-scoped course enrollment progress and bookmarks."
+    },
+    "/users/{userId}/aiConversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/AIConversationRecord" },
+      "description": "Owner-scoped EduCore AI Ustoz conversations."
+    },
+    "/users/{userId}/aiConversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AIMessageRecord" },
+      "description": "Owner-scoped messages within an AI Ustoz conversation."
+    },
+    "/users/{userId}/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/QuizAttemptRecord" },
+      "description": "Owner-scoped quiz attempt history."
+    },
+    "/users/{userId}/bookProgress/{bookId}": {
+      "schema": { "$ref": "#/entities/BookProgressRecord" },
+      "description": "Owner-scoped digital library reading progress and bookmarks."
+    },
+    "/users/{userId}/videoProgress/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoProgressRecord" },
+      "description": "Owner-scoped video watch progress."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin allowlist; only readable/writable by existing admins."
+    },
+    "/publicCatalog/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Public catalog metadata; writable only by admins."
+    }
+  }
+}

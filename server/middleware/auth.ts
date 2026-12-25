@@ -26,24 +26,32 @@ export function parseCookies(header?: string): Record<string, string> {
   return out;
 }
 
-export function setRefreshCookie(res: Response, token: string): void {
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  if (proto.includes('https')) return true;
+  return Boolean(req.secure);
+}
+
+export function setRefreshCookie(req: Request, res: Response, token: string): void {
+  const secure = isHttpsRequest(req);
   res.cookie(REFRESH_COOKIE_NAME, token, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    partitioned: true,
-    path: '/api/auth',
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    ...(secure ? { partitioned: true } : {}),
+    path: '/',
     maxAge: REFRESH_TOKEN_TTL_MS,
   });
 }
 
-export function clearRefreshCookie(res: Response): void {
+export function clearRefreshCookie(req: Request, res: Response): void {
+  const secure = isHttpsRequest(req);
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
-    secure: true,
-    sameSite: 'none',
-    partitioned: true,
-    path: '/api/auth',
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    ...(secure ? { partitioned: true } : {}),
+    path: '/',
   });
 }
 
@@ -164,6 +172,8 @@ export function sanitizeUser(user: User) {
     username: user.username,
     fullName: user.fullName,
     role: user.role,
+    requestedRole: user.requestedRole ?? null,
+    roleApprovalStatus: user.roleApprovalStatus ?? null,
     isSuspended: user.isSuspended,
     emailVerified: user.emailVerified,
     createdAt: user.createdAt,
